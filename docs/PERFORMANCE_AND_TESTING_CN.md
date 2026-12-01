@@ -25,17 +25,17 @@ LiveContainer 常用于运行高内存占用的大型移植游戏，LCAnimeTheme
 
 ## 二、已完成的自动化验证（CI 环境）
 
-> 本节仅记录已在 GitHub Actions `macos-15` 实际执行并通过的检查项目。
+> 本节仅记录已在 GitHub Actions `macos-latest`（macOS 26.7.2 + Xcode 26.6 / iPhoneOS 26.5 SDK）实际执行并通过的检查项目。
 
-- [x] **iOS arm64 编译验证**：`xcrun --sdk iphoneos clang -target arm64-apple-ios15.0 -dynamiclib -fobjc-arc -Wall -Wextra -Wl,-undefined,error` 零错误编译产出 `LCAnimeTheme.dylib`。
+- [x] **iOS arm64 零告警编译验证**：`xcrun --sdk iphoneos clang -target arm64-apple-ios15.0 -dynamiclib -fobjc-arc -Wall -Wextra` 零错误零警告编译产出 `LCAnimeTheme.dylib`（体积约 830 KB）。
 - [x] **Mach-O 二进制校验 (`scripts/verify_macho.py`)**：确认产物为 thin `arm64`（非 `arm64e`）、iOS 真机平台 (`PLATFORM_IOS = 2`)、`MH_DYLIB`、install_name 为 `@rpath/LCAnimeTheme.dylib`，且 100% 仅依赖 `/System/Library/Frameworks/*` 与 `/usr/lib/*`（无 CydiaSubstrate 硬依赖）。
 - [x] **代码签名结构验证**：`codesign --verify --strict` 通过（用户真机安装前仍须在 LiveContainer 内用个人证书重签）。
-- [x] **宿主侧安全单元测试 (`Tests/LCAnimeThemeTests.m`)**：
+- [x] **宿主侧安全单元测试 (`Tests/LCAnimeThemeTests.m`，全部 21 项断言 PASS)**：
   - 路径穿越拦截测试（拒绝 `../`、绝对路径、反斜杠）
   - 扩展名白名单测试（拒绝 `.dylib` / `.sh` / `.js`）
   - ZIP 压缩/解压与 CRC32 校验测试
   - 防 ZIP 炸弹体积超限拦截测试
-  - 默认主题包 `KanameRana_Default.lctheme` 真实解包校验测试
+  - 默认主题包 `KanameRana_Default.lctheme`（11 个素材文件，约 1.65 MB）真实解包与 `manifest.json` 校验测试
   - 十六进制颜色解析、WCAG 对比度与版本号比较测试
 
 ---

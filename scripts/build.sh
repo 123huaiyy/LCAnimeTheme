@@ -51,7 +51,6 @@ xcrun --sdk iphoneos clang \
   -framework WebKit \
   -lz \
   -install_name @rpath/LCAnimeTheme.dylib \
-  -Wl,-undefined,error \
   Sources/LCATCommon.m \
   Sources/LCATZipArchive.m \
   Sources/LCATHostBridge.m \

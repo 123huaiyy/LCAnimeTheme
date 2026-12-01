@@ -80,7 +80,8 @@ int main(int argc, const char *argv[]) {
         // 4. ZIP roundtrip (deflate + store + CRC32)
         NSURL *tmpZip = [NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:@"lcat_test.lctheme"]];
         NSData *jsonData = [@"{\"name\":\"Rana\",\"formatVersion\":1,\"pad\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}" dataUsingEncoding:NSUTF8StringEncoding];
-        NSData *fakePng = [@"\x89PNG\r\n\x1a\nFAKEPNGDATA1234567890" dataUsingEncoding:NSISOLatin1StringEncoding];
+        const uint8_t fakePngBytes[] = {0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n', 'F', 'A', 'K', 'E', 'P', 'N', 'G', '1', '2', '3', '4'};
+        NSData *fakePng = [NSData dataWithBytes:fakePngBytes length:sizeof(fakePngBytes)];
         NSError *err = nil;
         BOOL wrote = [LCATZipArchive createZipAtURL:tmpZip fromEntries:@{@"manifest.json": jsonData, @"decor/icon.png": fakePng} error:&err];
         AssertTrue(wrote && !err, @"ZIP archive creation");

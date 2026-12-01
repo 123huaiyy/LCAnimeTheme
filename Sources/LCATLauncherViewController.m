@@ -813,7 +813,7 @@ static void LCATCollectNativeSearchFields(UIView *view, UIView *skip, NSMutableA
         NSString *bg = [cfg fullPathForRelativeFile:cfg.detailBackgroundFile]
                     ?: [cfg fullPathForRelativeFile:cfg.landscapeCoverFile]
                     ?: [cfg fullPathForRelativeFile:cfg.portraitCoverFile];
-        UIColor *accent = cfg.themeColorHex.length ? [LCATSettingsStore colorFromHex:cfg.themeColorHex fallback:nil] : nil;
+        UIColor *accent = cfg.themeColorHex.length ? [LCATSettingsStore colorFromHex:cfg.themeColorHex fallback:[s resolvedPrimaryColor]] : nil;
         if (bg || accent) {
             [self.backgroundEngine applyTemporaryGameBackgroundPath:bg themeColor:accent animated:YES];
         } else {
