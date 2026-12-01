@@ -1,0 +1,1182 @@
+#import "LCATLauncherViewController.h"
+#import "LCATCommon.h"
+#import "LCATHostBridge.h"
+#import "LCATThemeModel.h"
+#import "LCATGlassAndDecor.h"
+#import "LCATBackgroundEngine.h"
+#import "LCATAudioAndMascot.h"
+#import "LCATAppCells.h"
+#import "LCATGameDetailEditor.h"
+#import "LCATSettingsViewController.h"
+#import "LCATEmbeddedAssets.h"
+#import <LocalAuthentication/LocalAuthentication.h>
+#import <QuartzCore/QuartzCore.h>
+
+@interface LCATPassThroughView : UIView
+@end
+@implementation LCATPassThroughView
+- (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
+    UIView *hit = [super hitTest:point withEvent:event];
+    return hit == self ? nil : hit;
+}
+@end
+
+static BOOL LCATIsNativeSearchField(UIView *view) {
+    if ([view isKindOfClass:UISearchBar.class]) return YES;
+    NSString *name = NSStringFromClass(view.class);
+    return [name containsString:@"SearchField"] || [name containsString:@"SearchBar"];
+}
+
+static void LCATCollectNativeSearchFields(UIView *view, UIView *skip, NSMutableArray<NSValue *> *outFrames) {
+    if (!view || view == skip || view.hidden || view.alpha < 0.01) return;
+    if (LCATIsNativeSearchField(view) && view.window) {
+        [outFrames addObject:[NSValue valueWithCGRect:[view convertRect:view.bounds toView:nil]]];
+        return;
+    }
+    for (UIView *sub in view.subviews) LCATCollectNativeSearchFields(sub, skip, outFrames);
+}
+
+@interface LCATLauncherViewController () <UICollectionViewDataSource, UICollectionViewDelegateFlowLayout, UISearchBarDelegate, UIScrollViewDelegate>
+@property (nonatomic, strong) UIView *launcherPanel;
+@property (nonatomic, strong) LCATBackgroundEngineView *backgroundEngine;
+@property (nonatomic, strong) LCATMascotView *mascotView;
+
+@property (nonatomic, strong) LCATGlassView *headerGlassBar;
+@property (nonatomic, strong) UIButton *nativeButton;
+@property (nonatomic, strong) UIButton *layoutButton;
+@property (nonatomic, strong) UIButton *sideStoreButton;
+@property (nonatomic, strong) UIButton *settingsButton;
+
+@property (nonatomic, strong) LCATGlassView *searchGlassWrap;
+@property (nonatomic, strong) UISearchBar *searchBar;
+
+@property (nonatomic, strong) UICollectionView *collectionView;
+@property (nonatomic, strong) UILabel *emptyLabel;
+@property (nonatomic, strong) UILabel *footerLabel;
+
+// Horizontal Console / Cover mode focused game action dock
+@property (nonatomic, strong) LCATGlassView *consoleActionDock;
+@property (nonatomic, strong) UILabel *consoleTitleLabel;
+@property (nonatomic, strong) UILabel *consoleBioLabel;
+@property (nonatomic, strong) UIButton *consoleLaunchBtn;
+@property (nonatomic, strong) UIButton *consoleEditBtn;
+
+// Floating return button visible only when user switches to Native List mode
+@property (nonatomic, strong) LCATGlassView *returnPillGlass;
+@property (nonatomic, strong) UIButton *returnButton;
+
+// Data & Caches
+@property (nonatomic, copy) NSArray<LCATAppEntry *> *entries;
+@property (nonatomic, copy) NSArray<LCATAppEntry *> *filtered;
+@property (nonatomic, strong) LCATScanStats *lastStats;
+@property (nonatomic, strong) NSCache<NSString *, UIImage *> *customAssetCache;
+@property (nonatomic, strong) NSMutableSet<NSString *> *pendingAssetLoads;
+@property (nonatomic) NSInteger focusedIndex;
+@property (nonatomic) BOOL hiddenUnlocked;
+@property (nonatomic) BOOL hadNativeTopSearch;
+@property (nonatomic) CGFloat lastTopInset;
+@property (nonatomic) UIEdgeInsets lastSafeInsets;
+@property (nonatomic) LCATLayoutMode lastEffectiveLayout;
+
+// Long-press drag / action sheet state
+@property (nonatomic, strong) UILongPressGestureRecognizer *longPressGesture;
+@property (nonatomic, strong, nullable) NSIndexPath *pressIndexPath;
+@property (nonatomic, strong, nullable) LCATAppEntry *pressEntry;
+@property (nonatomic) CGPoint pressStartPoint;
+@property (nonatomic) BOOL movedDuringPress;
+@property (nonatomic) BOOL draggingCell;
+@property (nonatomic) BOOL menuShownDuringPress;
+@property (nonatomic) NSInteger menuToken;
+
+@property (nonatomic, strong, nullable) id nativeSearchObserver;
+@end
+
+@implementation LCATLauncherViewController
+
+- (void)loadView {
+    self.view = [LCATPassThroughView new];
+    self.view.backgroundColor = UIColor.clearColor;
+
+    self.entries = @[];
+    self.filtered = @[];
+    self.focusedIndex = 0;
+    self.lastEffectiveLayout = -1;
+    self.customAssetCache = [NSCache new];
+    self.customAssetCache.countLimit = 80;
+    self.customAssetCache.totalCostLimit = 28 * 1024 * 1024;
+    self.pendingAssetLoads = [NSMutableSet set];
+
+    self.launcherPanel = [UIView new];
+    self.launcherPanel.backgroundColor = UIColor.clearColor;
+    self.launcherPanel.accessibilityViewIsModal = YES;
+    [self.view addSubview:self.launcherPanel];
+
+    self.backgroundEngine = [LCATBackgroundEngineView new];
+    [self.launcherPanel addSubview:self.backgroundEngine];
+
+    self.mascotView = [LCATMascotView new];
+    [self.launcherPanel addSubview:self.mascotView];
+
+    // Top Liquid Glass Header Bar
+    self.headerGlassBar = [[LCATGlassView alloc] initWithCornerRadius:18.0];
+    self.headerGlassBar.interactiveGlass = YES;
+    [self.launcherPanel addSubview:self.headerGlassBar];
+
+    self.nativeButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    [self.nativeButton setImage:[UIImage systemImageNamed:@"list.bullet"] forState:UIControlStateNormal];
+    [self.nativeButton setTitle:@" 原版" forState:UIControlStateNormal];
+    self.nativeButton.titleLabel.font = [UIFont systemFontOfSize:13 weight:UIFontWeightSemibold];
+    [self.nativeButton addTarget:self action:@selector(switchToNativeMode) forControlEvents:UIControlEventTouchUpInside];
+    [self.headerGlassBar.contentView addSubview:self.nativeButton];
+
+    self.layoutButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    [self.layoutButton setImage:[UIImage systemImageNamed:@"square.grid.2x2.fill"] forState:UIControlStateNormal];
+    [self.layoutButton setTitle:@" 布局" forState:UIControlStateNormal];
+    self.layoutButton.titleLabel.font = [UIFont systemFontOfSize:13 weight:UIFontWeightSemibold];
+    [self.layoutButton addTarget:self action:@selector(cycleOrPickLayout) forControlEvents:UIControlEventTouchUpInside];
+    [self.headerGlassBar.contentView addSubview:self.layoutButton];
+
+    self.sideStoreButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    [self.sideStoreButton setImage:[UIImage systemImageNamed:@"arrow.triangle.2.circlepath.circle.fill"] forState:UIControlStateNormal];
+    [self.sideStoreButton addTarget:self action:@selector(openSideStore) forControlEvents:UIControlEventTouchUpInside];
+    self.sideStoreButton.hidden = ![LCATHostBridge isBuiltInSideStoreAvailable];
+    [self.headerGlassBar.contentView addSubview:self.sideStoreButton];
+
+    self.settingsButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    UIImage *pawImg = [LCATRanaPawIcon() imageWithRenderingMode:UIImageRenderingModeAlwaysOriginal];
+    if (pawImg) {
+        UIGraphicsImageRenderer *r = [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(19, 19)];
+        pawImg = [[r imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
+            [pawImg drawInRect:CGRectMake(0, 0, 19, 19)];
+        }] imageWithRenderingMode:UIImageRenderingModeAlwaysOriginal];
+    }
+    [self.settingsButton setImage:pawImg ?: [UIImage systemImageNamed:@"sparkles"] forState:UIControlStateNormal];
+    [self.settingsButton setTitle:@" 主题美化" forState:UIControlStateNormal];
+    self.settingsButton.titleLabel.font = [UIFont systemFontOfSize:13 weight:UIFontWeightBold];
+    [self.settingsButton addTarget:self action:@selector(openThemeSettings) forControlEvents:UIControlEventTouchUpInside];
+    [self.headerGlassBar.contentView addSubview:self.settingsButton];
+
+    // Search Bar wrapped in subtle glass
+    self.searchGlassWrap = [[LCATGlassView alloc] initWithCornerRadius:14.0];
+    [self.launcherPanel addSubview:self.searchGlassWrap];
+    self.searchBar = [UISearchBar new];
+    self.searchBar.searchBarStyle = UISearchBarStyleMinimal;
+    self.searchBar.placeholder = @"搜索已安装游戏与应用";
+    self.searchBar.delegate = self;
+    [self.searchGlassWrap.contentView addSubview:self.searchBar];
+
+    // Collection View
+    UICollectionViewFlowLayout *layout = [UICollectionViewFlowLayout new];
+    self.collectionView = [[UICollectionView alloc] initWithFrame:CGRectZero collectionViewLayout:layout];
+    self.collectionView.backgroundColor = UIColor.clearColor;
+    self.collectionView.alwaysBounceVertical = YES;
+    self.collectionView.showsHorizontalScrollIndicator = NO;
+    self.collectionView.keyboardDismissMode = UIScrollViewKeyboardDismissModeOnDrag;
+    self.collectionView.dataSource = self;
+    self.collectionView.delegate = self;
+    [self.collectionView registerClass:LCATDesktopGridCell.class forCellWithReuseIdentifier:@"grid"];
+    [self.collectionView registerClass:LCATAnimeCardCell.class forCellWithReuseIdentifier:@"card"];
+    [self.collectionView registerClass:LCATHorizontalCoverCell.class forCellWithReuseIdentifier:@"cover"];
+    [self.collectionView registerClass:LCATLargePosterCell.class forCellWithReuseIdentifier:@"poster"];
+    [self.collectionView registerClass:LCATMinimalIconCell.class forCellWithReuseIdentifier:@"minimal"];
+
+    UIRefreshControl *rc = [UIRefreshControl new];
+    [rc addTarget:self action:@selector(refreshApps) forControlEvents:UIControlEventValueChanged];
+    self.collectionView.refreshControl = rc;
+
+    self.emptyLabel = [UILabel new];
+    self.emptyLabel.numberOfLines = 0;
+    self.emptyLabel.textAlignment = NSTextAlignmentCenter;
+    self.emptyLabel.text = @"暂无可显示的应用\n可点击左上角「原版」安装 IPA 或管理隐藏应用";
+    self.collectionView.backgroundView = self.emptyLabel;
+    [self.launcherPanel addSubview:self.collectionView];
+
+    self.longPressGesture = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(handleLongPress:)];
+    self.longPressGesture.minimumPressDuration = 0.28;
+    [self.collectionView addGestureRecognizer:self.longPressGesture];
+
+    // Horizontal Cover / Console Action Dock
+    self.consoleActionDock = [[LCATGlassView alloc] initWithCornerRadius:20.0];
+    self.consoleActionDock.hidden = YES;
+    [self.launcherPanel addSubview:self.consoleActionDock];
+
+    self.consoleTitleLabel = [UILabel new];
+    self.consoleTitleLabel.lineBreakMode = NSLineBreakByTruncatingTail;
+    [self.consoleActionDock.contentView addSubview:self.consoleTitleLabel];
+
+    self.consoleBioLabel = [UILabel new];
+    self.consoleBioLabel.lineBreakMode = NSLineBreakByTruncatingTail;
+    [self.consoleActionDock.contentView addSubview:self.consoleBioLabel];
+
+    self.consoleLaunchBtn = [UIButton buttonWithType:UIButtonTypeSystem];
+    [self.consoleLaunchBtn setTitle:@"启动游戏" forState:UIControlStateNormal];
+    [self.consoleLaunchBtn setImage:[UIImage systemImageNamed:@"play.fill"] forState:UIControlStateNormal];
+    self.consoleLaunchBtn.titleLabel.font = [UIFont systemFontOfSize:13.5 weight:UIFontWeightBold];
+    [self.consoleLaunchBtn addTarget:self action:@selector(launchFocusedConsoleApp) forControlEvents:UIControlEventTouchUpInside];
+    [self.consoleActionDock.contentView addSubview:self.consoleLaunchBtn];
+
+    self.consoleEditBtn = [UIButton buttonWithType:UIButtonTypeSystem];
+    [self.consoleEditBtn setImage:[UIImage systemImageNamed:@"photo.on.rectangle.angled"] forState:UIControlStateNormal];
+    [self.consoleEditBtn addTarget:self action:@selector(editFocusedConsoleApp) forControlEvents:UIControlEventTouchUpInside];
+    [self.consoleActionDock.contentView addSubview:self.consoleEditBtn];
+
+    // Footer counter (triple-tap Face ID unlock for hidden apps)
+    self.footerLabel = [UILabel new];
+    self.footerLabel.textAlignment = NSTextAlignmentCenter;
+    self.footerLabel.userInteractionEnabled = YES;
+    UITapGestureRecognizer *tripleTap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(handleFooterTripleTap:)];
+    tripleTap.numberOfTapsRequired = 3;
+    [self.footerLabel addGestureRecognizer:tripleTap];
+    [self.launcherPanel addSubview:self.footerLabel];
+
+    // Floating return pill (only visible in Native List Mode)
+    self.returnPillGlass = [[LCATGlassView alloc] initWithCornerRadius:22.0];
+    self.returnPillGlass.interactiveGlass = YES;
+    [self.view addSubview:self.returnPillGlass];
+
+    self.returnButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    [self.returnButton setImage:pawImg ?: [UIImage systemImageNamed:@"sparkles"] forState:UIControlStateNormal];
+    [self.returnButton setTitle:@" 主题启动器" forState:UIControlStateNormal];
+    self.returnButton.titleLabel.font = [UIFont systemFontOfSize:13.5 weight:UIFontWeightBold];
+    [self.returnButton addTarget:self action:@selector(returnFromNativeMode) forControlEvents:UIControlEventTouchUpInside];
+    [self.returnPillGlass.contentView addSubview:self.returnButton];
+
+    // Observers
+    NSNotificationCenter *nc = NSNotificationCenter.defaultCenter;
+    [nc addObserver:self selector:@selector(onSettingsChanged) name:LCATSettingsDidChangeNotification object:nil];
+    [nc addObserver:self selector:@selector(onGameConfigsChanged) name:LCATGameConfigsDidChangeNotification object:nil];
+    [nc addObserver:self selector:@selector(onPrepareForGameLaunch) name:LCATPrepareForGameLaunchNotification object:nil];
+    __weak typeof(self) weakSelf = self;
+    self.nativeSearchObserver = [nc addObserverForName:UITextFieldTextDidChangeNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
+        [weakSelf mirrorNativeSearchText:note.object];
+    }];
+
+    [self applyThemeAndSettings];
+    [self refreshApps];
+}
+
+- (void)dealloc {
+    [NSNotificationCenter.defaultCenter removeObserver:self];
+    if (self.nativeSearchObserver) [NSNotificationCenter.defaultCenter removeObserver:self.nativeSearchObserver];
+}
+
+#pragma mark - Effective Layout Mode & Geometry
+
+- (LCATLayoutMode)effectiveLayoutMode {
+    LCATSettingsStore *s = [LCATSettingsStore shared];
+    if (s.layoutMode == LCATLayoutModeNativeList) return LCATLayoutModeNativeList;
+    BOOL isLandscape = self.view.bounds.size.width > self.view.bounds.size.height + 40.0;
+    if (isLandscape && s.autoLandscapeConsoleMode) {
+        return LCATLayoutModeHorizontalCover;
+    }
+    return s.layoutMode;
+}
+
+- (CGFloat)hostTopInset {
+    UINavigationController *nav = self.navigationController;
+    if (nav && !nav.navigationBarHidden && nav.navigationBar) {
+        CGRect bar = [nav.navigationBar convertRect:nav.navigationBar.bounds toView:self.view];
+        return MAX(0.0, CGRectGetMaxY(bar));
+    }
+    return self.view.safeAreaInsets.top;
+}
+
+- (CGRect)nativeTopSearchFrame {
+    UIWindow *win = self.view.window;
+    if (!win) return CGRectZero;
+    NSMutableArray<NSValue *> *frames = [NSMutableArray array];
+    LCATCollectNativeSearchFields(win.rootViewController.view, self.view, frames);
+    CGRect result = CGRectZero;
+    for (NSValue *v in frames) {
+        CGRect r = [win convertRect:v.CGRectValue toView:self.view];
+        if (r.size.width < 60 || r.size.height < 1) continue;
+        CGFloat topInWin = [self.view convertRect:r toView:nil].origin.y;
+        if (topInWin > 220) continue;
+        result = CGRectIsEmpty(result) ? r : CGRectUnion(result, r);
+    }
+    return result;
+}
+
+- (void)syncWithHostNavigationGeometry {
+    CGFloat top = [self hostTopInset];
+    UIEdgeInsets safe = self.view.safeAreaInsets;
+    BOOL hasNativeSearch = !CGRectIsEmpty([self nativeTopSearchFrame]);
+    if (fabs(top - self.lastTopInset) > 0.5 ||
+        !UIEdgeInsetsEqualToEdgeInsets(safe, self.lastSafeInsets) ||
+        hasNativeSearch != self.hadNativeTopSearch) {
+        [self.view setNeedsLayout];
+    }
+}
+
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    CGRect b = self.view.bounds;
+    if (CGRectIsEmpty(b)) return;
+    UIEdgeInsets safe = self.view.safeAreaInsets;
+    CGFloat w = b.size.width, h = b.size.height;
+
+    LCATSettingsStore *s = [LCATSettingsStore shared];
+    LCATLayoutMode effLayout = [self effectiveLayoutMode];
+    BOOL layoutModeSwitched = (effLayout != self.lastEffectiveLayout);
+    if (layoutModeSwitched) {
+        self.lastEffectiveLayout = effLayout;
+        [self configureCollectionScrollDirectionForLayout:effLayout];
+    }
+
+    CGRect nativeSearch = [self nativeTopSearchFrame];
+    BOOL hasNativeTopSearch = !CGRectIsEmpty(nativeSearch);
+    self.searchGlassWrap.hidden = hasNativeTopSearch;
+
+    CGFloat top = [self hostTopInset];
+    if (!hasNativeTopSearch && s.navBarStyle == LCATNavBarStyleCompact) {
+        top = MAX(safe.top + 4.0, top - 36.0);
+    } else if (hasNativeTopSearch) {
+        top = MAX(top, CGRectGetMaxY(nativeSearch) + 4.0);
+    } else {
+        top = MAX(safe.top + 6.0, top - 28.0);
+    }
+
+    self.lastTopInset = [self hostTopInset];
+    self.lastSafeInsets = safe;
+    self.hadNativeTopSearch = hasNativeTopSearch;
+
+    self.launcherPanel.frame = b;
+    self.backgroundEngine.frame = b;
+    self.mascotView.frame = b;
+
+    CGFloat sidePad = (s.navBarStyle == LCATNavBarStyleFloatingPill) ? 18.0 : 12.0;
+    CGFloat barH = (s.navBarStyle == LCATNavBarStyleCompact) ? 38.0 : 44.0;
+    self.headerGlassBar.frame = CGRectMake(sidePad, top, MAX(0, w - sidePad * 2.0), barH);
+    [self layoutHeaderButtons];
+
+    CGFloat contentTop = CGRectGetMaxY(self.headerGlassBar.frame) + 8.0;
+    if (!hasNativeTopSearch) {
+        self.searchGlassWrap.frame = CGRectMake(sidePad, contentTop, MAX(0, w - sidePad * 2.0), 40.0);
+        self.searchBar.frame = CGRectInset(self.searchGlassWrap.bounds, 2.0, -4.0);
+        contentTop = CGRectGetMaxY(self.searchGlassWrap.frame) + 8.0;
+    }
+
+    CGFloat footerH = 22.0;
+    CGFloat bottomSafe = safe.bottom + 8.0;
+    self.footerLabel.frame = CGRectMake(12, MAX(0, h - bottomSafe - footerH), w - 24, footerH);
+
+    BOOL isHorizontalCover = (effLayout == LCATLayoutModeHorizontalCover);
+    self.consoleActionDock.hidden = !isHorizontalCover || self.filtered.count == 0;
+    CGFloat dockReserved = 0.0;
+    if (!self.consoleActionDock.hidden) {
+        CGFloat dockH = 68.0;
+        CGFloat dockW = MIN(520.0, w - 28.0);
+        self.consoleActionDock.frame = CGRectMake((w - dockW) * 0.5, CGRectGetMinY(self.footerLabel.frame) - dockH - 8.0, dockW, dockH);
+        [self layoutConsoleDock];
+        dockReserved = dockH + 14.0;
+    }
+
+    CGRect colFrame = CGRectMake(0, contentTop, w, MAX(40.0, CGRectGetMinY(self.footerLabel.frame) - contentTop - dockReserved - 4.0));
+    BOOL resized = !CGSizeEqualToSize(self.collectionView.bounds.size, colFrame.size);
+    self.collectionView.frame = colFrame;
+    if (resized || layoutModeSwitched) {
+        [self.collectionView.collectionViewLayout invalidateLayout];
+        if (layoutModeSwitched) [self.collectionView reloadData];
+    }
+
+    // Floating return pill when in Native List Mode
+    CGFloat pillW = 142.0, pillH = 44.0;
+    self.returnPillGlass.frame = CGRectMake(MAX(12, w - pillW - 14), MAX(60, h - safe.bottom - pillH - 14), pillW, pillH);
+    self.returnButton.frame = self.returnPillGlass.bounds;
+}
+
+- (void)layoutHeaderButtons {
+    CGFloat w = self.headerGlassBar.bounds.size.width;
+    CGFloat h = self.headerGlassBar.bounds.size.height;
+    CGFloat pad = 6.0;
+    CGFloat btnH = h - 8.0;
+    CGFloat y = 4.0;
+
+    self.nativeButton.frame = CGRectMake(pad, y, 72.0, btnH);
+    self.layoutButton.frame = CGRectMake(CGRectGetMaxX(self.nativeButton.frame) + 6.0, y, 72.0, btnH);
+    CGFloat settingsW = 104.0;
+    self.settingsButton.frame = CGRectMake(MAX(pad, w - settingsW - pad), y, settingsW, btnH);
+    if (!self.sideStoreButton.hidden) {
+        self.sideStoreButton.frame = CGRectMake(CGRectGetMinX(self.settingsButton.frame) - 40.0, y, 34.0, btnH);
+    }
+}
+
+- (void)layoutConsoleDock {
+    CGFloat w = self.consoleActionDock.bounds.size.width;
+    CGFloat h = self.consoleActionDock.bounds.size.height;
+    CGFloat btnW = 98.0, editW = 40.0;
+    self.consoleLaunchBtn.frame = CGRectMake(w - btnW - 10, (h - 38) * 0.5, btnW, 38);
+    self.consoleEditBtn.frame = CGRectMake(CGRectGetMinX(self.consoleLaunchBtn.frame) - editW - 8, (h - 38) * 0.5, editW, 38);
+    CGFloat textW = MAX(40.0, CGRectGetMinX(self.consoleEditBtn.frame) - 22.0);
+    self.consoleTitleLabel.frame = CGRectMake(14, 12, textW, 22);
+    self.consoleBioLabel.frame = CGRectMake(14, 36, textW, 18);
+}
+
+- (void)configureCollectionScrollDirectionForLayout:(LCATLayoutMode)layout {
+    UICollectionViewFlowLayout *fl = (UICollectionViewFlowLayout *)self.collectionView.collectionViewLayout;
+    if (layout == LCATLayoutModeHorizontalCover) {
+        fl.scrollDirection = UICollectionViewScrollDirectionHorizontal;
+        self.collectionView.alwaysBounceVertical = NO;
+        self.collectionView.alwaysBounceHorizontal = YES;
+        self.collectionView.decelerationRate = UIScrollViewDecelerationRateFast;
+    } else {
+        fl.scrollDirection = UICollectionViewScrollDirectionVertical;
+        self.collectionView.alwaysBounceVertical = YES;
+        self.collectionView.alwaysBounceHorizontal = NO;
+        self.collectionView.decelerationRate = UIScrollViewDecelerationRateNormal;
+    }
+}
+
+#pragma mark - Theme & Settings Application
+
+- (void)onSettingsChanged {
+    [self applyThemeAndSettings];
+    [self.collectionView.collectionViewLayout invalidateLayout];
+    [self.collectionView reloadData];
+    [self updateConsoleDockForFocusedIndex];
+}
+
+- (void)onGameConfigsChanged {
+    [self.customAssetCache removeAllObjects];
+    [self.collectionView reloadData];
+    [self updateConsoleDockForFocusedIndex];
+}
+
+- (void)onPrepareForGameLaunch {
+    [self suspendForBackgroundOrMultitask:YES];
+}
+
+- (void)applyThemeAndSettings {
+    LCATSettingsStore *s = [LCATSettingsStore shared];
+    LCATThemePreset *preset = [s activePreset];
+    UIColor *primary = [s resolvedPrimaryColor];
+    UIColor *textColor = [s resolvedTextColor];
+    UIColor *border = [s resolvedCardBorderColor];
+
+    BOOL native = (s.layoutMode == LCATLayoutModeNativeList);
+    self.launcherPanel.hidden = native;
+    self.returnPillGlass.hidden = !native;
+
+    // Mascot Z-order (behind apps vs above apps; never occluding thanks to hitTest passthrough!)
+    if (s.mascotAboveApps) {
+        [self.launcherPanel bringSubviewToFront:self.mascotView];
+        [self.launcherPanel bringSubviewToFront:self.headerGlassBar];
+        [self.launcherPanel bringSubviewToFront:self.consoleActionDock];
+    } else {
+        [self.launcherPanel insertSubview:self.mascotView aboveSubview:self.backgroundEngine];
+    }
+
+    [self.backgroundEngine reloadFromSettings];
+    [self.mascotView reloadFromSettings];
+    if (!native) {
+        [self.mascotView showTimeOfDayGreetingIfAppropriate];
+        [[LCATBGMManager shared] reloadFromSettingsAndPlayIfForeground];
+    }
+
+    // Header & Search & Dock & Return Pill Liquid Glass
+    [self.headerGlassBar applyThemeWithTint:preset.cardTintColor borderColor:border opacity:s.cardOpacity
+                                     isDark:preset.isDark glassEnabled:s.liquidGlassEnabled
+                          preferNativeGlass:s.preferNativeLiquidGlass glassIntensity:s.glassIntensity];
+    [self.searchGlassWrap applyThemeWithTint:preset.cardTintColor borderColor:border opacity:s.cardOpacity * 0.85
+                                      isDark:preset.isDark glassEnabled:s.liquidGlassEnabled
+                           preferNativeGlass:s.preferNativeLiquidGlass glassIntensity:s.glassIntensity];
+    [self.consoleActionDock applyThemeWithTint:preset.cardTintColor borderColor:primary opacity:MIN(0.90, s.cardOpacity + 0.12)
+                                        isDark:preset.isDark glassEnabled:s.liquidGlassEnabled
+                             preferNativeGlass:s.preferNativeLiquidGlass glassIntensity:s.glassIntensity];
+    [self.returnPillGlass applyThemeWithTint:preset.cardTintColor borderColor:primary opacity:0.86
+                                      isDark:preset.isDark glassEnabled:s.liquidGlassEnabled
+                           preferNativeGlass:s.preferNativeLiquidGlass glassIntensity:s.glassIntensity];
+
+    LCATStyleButton(self.nativeButton, s.buttonStyle, primary, textColor, preset.isDark);
+    LCATStyleButton(self.layoutButton, s.buttonStyle, primary, textColor, preset.isDark);
+    LCATStyleButton(self.sideStoreButton, s.buttonStyle, primary, textColor, preset.isDark);
+    LCATStyleButton(self.settingsButton, s.buttonStyle, primary, textColor, preset.isDark);
+    LCATStyleButton(self.consoleLaunchBtn, s.buttonStyle, primary, textColor, preset.isDark);
+    LCATStyleButton(self.consoleEditBtn, s.buttonStyle, primary, textColor, preset.isDark);
+    self.returnButton.tintColor = textColor;
+    [self.returnButton setTitleColor:textColor forState:UIControlStateNormal];
+
+    self.searchBar.searchTextField.textColor = textColor;
+    self.searchBar.searchTextField.font = [[LCATFontManager shared] fontOfSize:14.0 weight:UIFontWeightRegular];
+    self.emptyLabel.textColor = [s resolvedSecondaryTextColor];
+    self.emptyLabel.font = [[LCATFontManager shared] fontOfSize:14.0 weight:UIFontWeightMedium];
+    self.footerLabel.textColor = [s resolvedSecondaryTextColor];
+    self.footerLabel.font = [[LCATFontManager shared] fontOfSize:12.5 weight:UIFontWeightMedium];
+
+    self.consoleTitleLabel.font = [[LCATFontManager shared] fontOfSize:15.5 weight:UIFontWeightBold];
+    self.consoleTitleLabel.textColor = textColor;
+    self.consoleBioLabel.font = [[LCATFontManager shared] fontOfSize:12.0 weight:UIFontWeightRegular];
+    self.consoleBioLabel.textColor = [s resolvedSecondaryTextColor];
+
+    [self applyGlobalNavigationAndTabBarAppearanceIfEnabled];
+    [self.view setNeedsLayout];
+}
+
+- (void)applyGlobalNavigationAndTabBarAppearanceIfEnabled {
+    LCATSettingsStore *s = [LCATSettingsStore shared];
+    BOOL active = s.applyGlobalBarTheming && s.layoutMode != LCATLayoutModeNativeList;
+    UITabBarController *tbc = self.tabBarController;
+    UINavigationController *nav = self.navigationController;
+    LCATThemePreset *preset = [s activePreset];
+
+    if (tbc && tbc.tabBar) {
+        if (active) {
+            UITabBarAppearance *ap = [UITabBarAppearance new];
+            [ap configureWithTransparentBackground];
+            ap.backgroundEffect = [UIBlurEffect effectWithStyle:preset.isDark ? UIBlurEffectStyleSystemUltraThinMaterialDark : UIBlurEffectStyleSystemUltraThinMaterialLight];
+            ap.backgroundColor = [preset.cardTintColor colorWithAlphaComponent:preset.isDark ? 0.25 : 0.30];
+            tbc.tabBar.standardAppearance = ap;
+            tbc.tabBar.scrollEdgeAppearance = ap;
+            tbc.tabBar.tintColor = [s resolvedPrimaryColor];
+        } else {
+            UITabBarAppearance *def = [UITabBarAppearance new];
+            [def configureWithDefaultBackground];
+            tbc.tabBar.standardAppearance = def;
+            tbc.tabBar.scrollEdgeAppearance = nil;
+            tbc.tabBar.tintColor = nil;
+        }
+    }
+    if (nav && nav.navigationBar) {
+        if (active) {
+            UINavigationBarAppearance *nap = [UINavigationBarAppearance new];
+            [nap configureWithTransparentBackground];
+            nap.titleTextAttributes = @{NSForegroundColorAttributeName: [s resolvedTextColor]};
+            nap.largeTitleTextAttributes = @{NSForegroundColorAttributeName: [s resolvedTextColor]};
+            nav.navigationBar.standardAppearance = nap;
+            nav.navigationBar.scrollEdgeAppearance = nap;
+            nav.navigationBar.tintColor = [s resolvedPrimaryColor];
+        } else {
+            UINavigationBarAppearance *def = [UINavigationBarAppearance new];
+            [def configureWithDefaultBackground];
+            nav.navigationBar.standardAppearance = def;
+            nav.navigationBar.scrollEdgeAppearance = nil;
+            nav.navigationBar.tintColor = nil;
+        }
+    }
+}
+
+#pragma mark - App Scanning & Filtering
+
+- (void)refreshApps {
+    LCATSettingsStore *s = [LCATSettingsStore shared];
+    LCATScanStats *stats = nil;
+    self.entries = [LCATHostBridge scanInstalledAppsIncludingHidden:self.hiddenUnlocked
+                                                         savedOrder:s.appSortOrder
+                                                           statsOut:&stats];
+    self.lastStats = stats;
+    [self filterApps];
+    [self.collectionView.refreshControl endRefreshing];
+}
+
+- (void)filterApps {
+    NSString *q = [self.searchBar.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] ?: @"";
+    LCATSettingsStore *s = [LCATSettingsStore shared];
+    if (q.length == 0) {
+        self.filtered = self.entries;
+    } else {
+        self.filtered = [self.entries filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(LCATAppEntry *e, NSDictionary *b) {
+            LCATGameCustomConfig *cfg = [s gameConfigForStorageKey:e.storageKey];
+            NSString *disp = cfg.customDisplayName.length ? cfg.customDisplayName : e.originalName;
+            return [disp localizedCaseInsensitiveContainsString:q] || [e.originalName localizedCaseInsensitiveContainsString:q] || [e.bundleId localizedCaseInsensitiveContainsString:q];
+        }]];
+    }
+    self.emptyLabel.hidden = self.filtered.count > 0;
+    self.footerLabel.text = [LCATHostBridge localizedAppCounterForCount:self.filtered.count];
+    if (self.focusedIndex >= (NSInteger)self.filtered.count) self.focusedIndex = MAX(0, (NSInteger)self.filtered.count - 1);
+    [self.collectionView reloadData];
+    [self updateConsoleDockForFocusedIndex];
+}
+
+- (void)searchBar:(UISearchBar *)searchBar textDidChange:(NSString *)searchText { [self filterApps]; }
+- (void)searchBarSearchButtonClicked:(UISearchBar *)searchBar { [searchBar resignFirstResponder]; }
+
+- (void)mirrorNativeSearchText:(id)obj {
+    if (![obj isKindOfClass:UITextField.class] || [LCATSettingsStore shared].layoutMode == LCATLayoutModeNativeList) return;
+    UITextField *tf = (UITextField *)obj;
+    if ([tf isDescendantOfView:self.view]) return;
+    if (![NSStringFromClass(tf.class) containsString:@"Search"]) return;
+    if (!self.searchGlassWrap.hidden) return;
+    NSString *txt = tf.text ?: @"";
+    if ([self.searchBar.text isEqualToString:txt]) return;
+    self.searchBar.text = txt;
+    [self filterApps];
+}
+
+#pragma mark - UICollectionView DataSource & Layout
+
+- (NSInteger)collectionView:(UICollectionView *)collectionView numberOfItemsInSection:(NSInteger)section {
+    return (NSInteger)self.filtered.count;
+}
+
+- (NSString *)reuseIdForLayout:(LCATLayoutMode)layout {
+    switch (layout) {
+        case LCATLayoutModeDesktopGrid: return @"grid";
+        case LCATLayoutModeAnimeCard: return @"card";
+        case LCATLayoutModeHorizontalCover: return @"cover";
+        case LCATLayoutModeLargePoster: return @"poster";
+        case LCATLayoutModeMinimalIcon: return @"minimal";
+        case LCATLayoutModeNativeList:
+        default: return @"grid";
+    }
+}
+
+- (nullable NSString *)preferredCoverPathForConfig:(LCATGameCustomConfig *)cfg layout:(LCATLayoutMode)layout {
+    if (layout == LCATLayoutModeHorizontalCover || layout == LCATLayoutModeAnimeCard) {
+        return [cfg fullPathForRelativeFile:cfg.landscapeCoverFile]
+            ?: [cfg fullPathForRelativeFile:cfg.detailBackgroundFile]
+            ?: [cfg fullPathForRelativeFile:cfg.portraitCoverFile];
+    }
+    if (layout == LCATLayoutModeLargePoster) {
+        return [cfg fullPathForRelativeFile:cfg.portraitCoverFile]
+            ?: [cfg fullPathForRelativeFile:cfg.detailBackgroundFile]
+            ?: [cfg fullPathForRelativeFile:cfg.landscapeCoverFile];
+    }
+    return nil;
+}
+
+- (UICollectionViewCell *)collectionView:(UICollectionView *)collectionView cellForItemAtIndexPath:(NSIndexPath *)indexPath {
+    LCATSettingsStore *s = [LCATSettingsStore shared];
+    LCATLayoutMode layout = [self effectiveLayoutMode];
+    LCATBaseAppCell *cell = [collectionView dequeueReusableCellWithReuseIdentifier:[self reuseIdForLayout:layout] forIndexPath:indexPath];
+    LCATAppEntry *entry = self.filtered[(NSUInteger)indexPath.item];
+    LCATGameCustomConfig *cfg = [s gameConfigForStorageKey:entry.storageKey];
+
+    // Resolve icon (custom override > cached native > fast bundle PNG + async upgrade)
+    NSString *customIconPath = [cfg fullPathForRelativeFile:cfg.customIconFile];
+    UIImage *icon = nil;
+    if (customIconPath) {
+        icon = [self.customAssetCache objectForKey:customIconPath];
+        if (!icon) [self loadCustomImageAtPath:customIconPath maxPx:320.0 forStorageKey:entry.storageKey isCover:NO];
+    }
+    if (!icon) {
+        icon = [LCATHostBridge fastBundleIconForEntry:entry];
+        BOOL darkIcon = [s activePreset].isDark;
+        NSString *expectedKey = entry.storageKey;
+        [LCATHostBridge loadNativeIconForEntry:entry darkMode:darkIcon completion:^(UIImage * _Nullable nativeImg) {
+            if (!nativeImg) return;
+            for (UICollectionViewCell *vis in self.collectionView.visibleCells) {
+                if ([vis isKindOfClass:LCATBaseAppCell.class] && [((LCATBaseAppCell *)vis).representedKey isEqualToString:expectedKey]) {
+                    if (!customIconPath) [(LCATBaseAppCell *)vis updateIconImage:nativeImg];
+                }
+            }
+        }];
+    }
+
+    // Resolve cover if layout uses covers
+    NSString *coverPath = [self preferredCoverPathForConfig:cfg layout:layout];
+    UIImage *cover = nil;
+    if (coverPath) {
+        cover = [self.customAssetCache objectForKey:coverPath];
+        if (!cover) [self loadCustomImageAtPath:coverPath maxPx:900.0 forStorageKey:entry.storageKey isCover:YES];
+    }
+
+    BOOL isFocused = (layout == LCATLayoutModeHorizontalCover && indexPath.item == self.focusedIndex);
+    [cell configureWithEntry:entry gameConfig:cfg icon:icon cover:cover settings:s isSelected:isFocused];
+    return cell;
+}
+
+- (void)loadCustomImageAtPath:(NSString *)path maxPx:(CGFloat)maxPx forStorageKey:(NSString *)storageKey isCover:(BOOL)isCover {
+    if (!path.length || [self.pendingAssetLoads containsObject:path]) return;
+    [self.pendingAssetLoads addObject:path];
+    __weak typeof(self) weakSelf = self;
+    LCATLoadDownsampledImageAsync(path, maxPx, ^(UIImage * _Nullable img) {
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        if (!strongSelf) return;
+        [strongSelf.pendingAssetLoads removeObject:path];
+        if (!img) return;
+        NSUInteger cost = (NSUInteger)(img.size.width * img.size.height * 4.0);
+        [strongSelf.customAssetCache setObject:img forKey:path cost:cost];
+        for (UICollectionViewCell *vis in strongSelf.collectionView.visibleCells) {
+            if ([vis isKindOfClass:LCATBaseAppCell.class] && [((LCATBaseAppCell *)vis).representedKey isEqualToString:storageKey]) {
+                if (isCover) [(LCATBaseAppCell *)vis updateCoverImage:img];
+                else [(LCATBaseAppCell *)vis updateIconImage:img];
+            }
+        }
+    });
+}
+
+- (UIEdgeInsets)collectionView:(UICollectionView *)collectionView layout:(UICollectionViewLayout *)layout insetForSectionAtIndex:(NSInteger)section {
+    LCATLayoutMode mode = [self effectiveLayoutMode];
+    if (mode == LCATLayoutModeHorizontalCover) {
+        CGFloat cardW = [self horizontalCoverWidthForBounds:collectionView.bounds];
+        CGFloat insetX = MAX(16.0, (collectionView.bounds.size.width - cardW) * 0.5);
+        return UIEdgeInsetsMake(10, insetX, 10, insetX);
+    }
+    return UIEdgeInsetsMake(8, 12, 20, 12);
+}
+
+- (CGFloat)collectionView:(UICollectionView *)collectionView layout:(UICollectionViewLayout *)layout minimumInteritemSpacingForSectionAtIndex:(NSInteger)section {
+    return [LCATSettingsStore shared].itemSpacing;
+}
+
+- (CGFloat)collectionView:(UICollectionView *)collectionView layout:(UICollectionViewLayout *)layout minimumLineSpacingForSectionAtIndex:(NSInteger)section {
+    return [LCATSettingsStore shared].itemSpacing;
+}
+
+- (CGFloat)horizontalCoverWidthForBounds:(CGRect)b {
+    BOOL landscape = b.size.width > b.size.height;
+    return landscape ? MIN(380.0, b.size.width * 0.52) : MIN(320.0, b.size.width * 0.80);
+}
+
+- (CGSize)collectionView:(UICollectionView *)collectionView layout:(UICollectionViewLayout *)layout sizeForItemAtIndexPath:(NSIndexPath *)indexPath {
+    LCATSettingsStore *s = [LCATSettingsStore shared];
+    LCATLayoutMode mode = [self effectiveLayoutMode];
+    CGFloat availW = MAX(100.0, collectionView.bounds.size.width - 24.0);
+    CGFloat sp = s.itemSpacing;
+    BOOL landscape = collectionView.bounds.size.width > collectionView.bounds.size.height;
+
+    switch (mode) {
+        case LCATLayoutModeDesktopGrid: {
+            NSInteger cols = MAX(2, MIN(6, s.columnsPerRow + (landscape ? 2 : 0)));
+            CGFloat w = floor((availW - sp * (cols - 1)) / cols);
+            CGFloat h = MIN(w, s.iconSize) + (s.showAppNames ? 32.0 : 12.0);
+            return CGSizeMake(MAX(56.0, w), MAX(60.0, h));
+        }
+        case LCATLayoutModeAnimeCard: {
+            NSInteger cols = landscape ? 3 : (availW > 500 ? 3 : 2);
+            CGFloat w = floor((availW - sp * (cols - 1)) / cols);
+            return CGSizeMake(MAX(140.0, w), 144.0);
+        }
+        case LCATLayoutModeHorizontalCover: {
+            CGFloat w = [self horizontalCoverWidthForBounds:collectionView.bounds];
+            CGFloat maxH = MAX(140.0, collectionView.bounds.size.height - 24.0);
+            CGFloat h = MIN(maxH, w * 0.62);
+            return CGSizeMake(w, h);
+        }
+        case LCATLayoutModeLargePoster: {
+            NSInteger cols = landscape ? 3 : (s.columnsPerRow <= 2 ? 1 : 2);
+            CGFloat w = floor((availW - sp * (cols - 1)) / cols);
+            return CGSizeMake(MAX(140.0, w), MIN(360.0, w * 1.38));
+        }
+        case LCATLayoutModeMinimalIcon: {
+            NSInteger cols = MAX(3, MIN(6, s.columnsPerRow + (landscape ? 2 : 0)));
+            CGFloat w = floor((availW - sp * (cols - 1)) / cols);
+            return CGSizeMake(MAX(50.0, w), MAX(52.0, MIN(w, s.iconSize + 10.0)));
+        }
+        case LCATLayoutModeNativeList:
+        default:
+            return CGSizeMake(availW, 72.0);
+    }
+}
+
+#pragma mark - Scrolling, Parallax & Per-Game Auto Background Switch
+
+- (void)scrollViewDidScroll:(UIScrollView *)scrollView {
+    if ([self effectiveLayoutMode] != LCATLayoutModeHorizontalCover) {
+        [self.backgroundEngine updateScrollParallaxOffset:scrollView.contentOffset.y];
+    }
+}
+
+- (void)scrollViewDidEndDecelerating:(UIScrollView *)scrollView {
+    [self updateFocusedHorizontalGameIfNeeded];
+}
+
+- (void)scrollViewDidEndDragging:(UIScrollView *)scrollView willDecelerate:(BOOL)decelerate {
+    if (!decelerate) [self updateFocusedHorizontalGameIfNeeded];
+}
+
+- (void)updateFocusedHorizontalGameIfNeeded {
+    if ([self effectiveLayoutMode] != LCATLayoutModeHorizontalCover || self.filtered.count == 0) return;
+    CGPoint center = CGPointMake(self.collectionView.contentOffset.x + self.collectionView.bounds.size.width * 0.5,
+                                 self.collectionView.bounds.size.height * 0.5);
+    NSIndexPath *ip = [self.collectionView indexPathForItemAtPoint:center];
+    if (!ip) {
+        // Fallback nearest visible item
+        CGFloat bestDist = CGFLOAT_MAX;
+        for (NSIndexPath *vis in self.collectionView.indexPathsForVisibleItems) {
+            UICollectionViewLayoutAttributes *attr = [self.collectionView layoutAttributesForItemAtIndexPath:vis];
+            CGFloat d = fabs(attr.center.x - center.x);
+            if (d < bestDist) { bestDist = d; ip = vis; }
+        }
+    }
+    if (ip && ip.item != self.focusedIndex && ip.item < (NSInteger)self.filtered.count) {
+        self.focusedIndex = ip.item;
+        LCATHapticSelection();
+        [self updateConsoleDockForFocusedIndex];
+        [self.collectionView reloadData];
+    }
+}
+
+- (void)updateConsoleDockForFocusedIndex {
+    LCATSettingsStore *s = [LCATSettingsStore shared];
+    if ([self effectiveLayoutMode] != LCATLayoutModeHorizontalCover || self.filtered.count == 0) {
+        [self.backgroundEngine clearTemporaryGameBackgroundAnimated:YES];
+        return;
+    }
+    NSUInteger idx = (NSUInteger)MAX(0, MIN(self.focusedIndex, (NSInteger)self.filtered.count - 1));
+    LCATAppEntry *entry = self.filtered[idx];
+    LCATGameCustomConfig *cfg = [s gameConfigForStorageKey:entry.storageKey];
+    self.consoleTitleLabel.text = cfg.customDisplayName.length ? cfg.customDisplayName : entry.originalName;
+    self.consoleBioLabel.text = cfg.gameBio.length ? cfg.gameBio : (entry.remark.length ? entry.remark : entry.bundleId);
+
+    if (s.autoSwitchThemePerGame) {
+        NSString *bg = [cfg fullPathForRelativeFile:cfg.detailBackgroundFile]
+                    ?: [cfg fullPathForRelativeFile:cfg.landscapeCoverFile]
+                    ?: [cfg fullPathForRelativeFile:cfg.portraitCoverFile];
+        UIColor *accent = cfg.themeColorHex.length ? [LCATSettingsStore colorFromHex:cfg.themeColorHex fallback:nil] : nil;
+        if (bg || accent) {
+            [self.backgroundEngine applyTemporaryGameBackgroundPath:bg themeColor:accent animated:YES];
+        } else {
+            [self.backgroundEngine clearTemporaryGameBackgroundAnimated:YES];
+        }
+    } else {
+        [self.backgroundEngine clearTemporaryGameBackgroundAnimated:YES];
+    }
+}
+
+#pragma mark - Selection & Game Launch (Zero Artificial Delay!)
+
+- (void)collectionView:(UICollectionView *)collectionView didSelectItemAtIndexPath:(NSIndexPath *)indexPath {
+    if (indexPath.item < 0 || indexPath.item >= (NSInteger)self.filtered.count) return;
+    LCATAppEntry *entry = self.filtered[(NSUInteger)indexPath.item];
+    if ([self effectiveLayoutMode] == LCATLayoutModeHorizontalCover && indexPath.item != self.focusedIndex) {
+        self.focusedIndex = indexPath.item;
+        [collectionView scrollToItemAtIndexPath:indexPath atScrollPosition:UICollectionViewScrollPositionCenteredHorizontally animated:YES];
+        [self updateConsoleDockForFocusedIndex];
+        [collectionView reloadData];
+        return;
+    }
+    [self launchEntryWithOptionalFlash:entry containerUUID:nil forceJIT:nil];
+}
+
+- (void)launchEntryWithOptionalFlash:(LCATAppEntry *)entry
+                       containerUUID:(nullable NSString *)containerUUID
+                            forceJIT:(nullable NSNumber *)forceJIT {
+    [self.view endEditing:YES];
+    LCATHapticImpact(UIImpactFeedbackStyleMedium, 0.72);
+
+    // Non-blocking ultra-brief launch glow flash (NEVER delays openURL!)
+    LCATSettingsStore *s = [LCATSettingsStore shared];
+    if ([s effectiveAnimationsEnabled] && s.animLaunchFlashEnabled) {
+        UIView *flash = [[UIView alloc] initWithFrame:self.view.bounds];
+        flash.backgroundColor = [[s resolvedPrimaryColor] colorWithAlphaComponent:0.18];
+        flash.userInteractionEnabled = NO;
+        [self.view addSubview:flash];
+        [UIView animateWithDuration:0.12 animations:^{ flash.alpha = 0.0; } completion:^(BOOL f) { [flash removeFromSuperview]; }];
+    }
+
+    // Immediate launch (LCATHostBridge posts LCATPrepareForGameLaunchNotification before openURL!)
+    __weak typeof(self) weakSelf = self;
+    [LCATHostBridge launchEntry:entry containerUUID:containerUUID forceJIT:forceJIT completion:^(BOOL accepted, NSString * _Nullable errorMessage) {
+        if (!accepted && errorMessage.length) {
+            [weakSelf resumeForForeground];
+            [weakSelf showAlertTitle:@"无法启动" message:errorMessage];
+        }
+    }];
+}
+
+#pragma mark - Header & Console Actions
+
+- (void)switchToNativeMode {
+    LCATHapticImpact(UIImpactFeedbackStyleLight, 0.6);
+    [self.view endEditing:YES];
+    LCATSettingsStore *s = [LCATSettingsStore shared];
+    s.layoutMode = LCATLayoutModeNativeList;
+    [s saveAndNotify];
+    [self suspendForBackgroundOrMultitask:NO];
+}
+
+- (void)returnFromNativeMode {
+    LCATHapticImpact(UIImpactFeedbackStyleLight, 0.6);
+    LCATSettingsStore *s = [LCATSettingsStore shared];
+    s.layoutMode = LCATLayoutModeAnimeCard;
+    [s saveAndNotify];
+    [self resumeForForeground];
+    [self refreshApps];
+}
+
+- (void)cycleOrPickLayout {
+    LCATHapticImpact(UIImpactFeedbackStyleLight, 0.55);
+    LCATAnimateButtonGlow(self.layoutButton, [LCATSettingsStore.shared resolvedPrimaryColor]);
+    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"切换启动器布局" message:nil preferredStyle:UIAlertControllerStyleActionSheet];
+    for (NSInteger i = 0; i <= 5; i++) {
+        NSString *title = [LCATSettingsStore nameForLayoutMode:(LCATLayoutMode)i];
+        if (i == [LCATSettingsStore shared].layoutMode) title = [@"✓ " stringByAppendingString:title];
+        [sheet addAction:[UIAlertAction actionWithTitle:title style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+            LCATSettingsStore *s = [LCATSettingsStore shared];
+            s.layoutMode = (LCATLayoutMode)i;
+            [s saveAndNotify];
+        }]];
+    }
+    [sheet addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    sheet.popoverPresentationController.sourceView = self.layoutButton;
+    sheet.popoverPresentationController.sourceRect = self.layoutButton.bounds;
+    [self presentViewController:sheet animated:YES completion:nil];
+}
+
+- (void)openSideStore {
+    LCATHapticImpact(UIImpactFeedbackStyleMedium, 0.65);
+    LCATAnimateButtonGlow(self.sideStoreButton, [LCATSettingsStore.shared resolvedPrimaryColor]);
+    [LCATHostBridge launchBuiltInSideStoreWithCompletion:^(BOOL accepted, NSString * _Nullable errorMessage) {
+        if (!accepted && errorMessage.length) {
+            [self resumeForForeground];
+            [self showAlertTitle:@"SideStore 启动失败" message:errorMessage];
+        }
+    }];
+}
+
+- (void)openThemeSettings {
+    if (self.presentedViewController) return;
+    LCATHapticImpact(UIImpactFeedbackStyleLight, 0.6);
+    LCATAnimateButtonGlow(self.settingsButton, [LCATSettingsStore.shared resolvedPrimaryColor]);
+
+    LCATSettingsViewController *settingsVC = [LCATSettingsViewController new];
+    __weak typeof(self) weakSelf = self;
+    settingsVC.capturePreviewBlock = ^UIImage *{
+        UIGraphicsImageRenderer *r = [[UIGraphicsImageRenderer alloc] initWithSize:weakSelf.launcherPanel.bounds.size];
+        return [r imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
+            [weakSelf.launcherPanel drawViewHierarchyInRect:weakSelf.launcherPanel.bounds afterScreenUpdates:NO];
+        }];
+    };
+    settingsVC.toggleMascotDragBlock = ^(BOOL enabled) {
+        weakSelf.mascotView.dragEditModeEnabled = enabled;
+        if (enabled && weakSelf.presentedViewController) {
+            // Shrink sheet to medium detent so user can drag mascot directly on the launcher!
+            UISheetPresentationController *sheet = weakSelf.presentedViewController.sheetPresentationController;
+            if (sheet) [sheet animateChanges:^{ sheet.selectedDetentIdentifier = UISheetPresentationControllerDetentIdentifierMedium; }];
+        }
+    };
+
+    UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:settingsVC];
+    nav.modalPresentationStyle = UIModalPresentationPageSheet;
+    if (nav.sheetPresentationController) {
+        nav.sheetPresentationController.detents = @[
+            [UISheetPresentationControllerDetent mediumDetent],
+            [UISheetPresentationControllerDetent largeDetent]
+        ];
+        nav.sheetPresentationController.selectedDetentIdentifier = UISheetPresentationControllerDetentIdentifierLarge;
+        nav.sheetPresentationController.prefersGrabberVisible = YES;
+        nav.sheetPresentationController.largestUndimmedDetentIdentifier = UISheetPresentationControllerDetentIdentifierMedium;
+    }
+    [self presentViewController:nav animated:YES completion:nil];
+}
+
+- (void)launchFocusedConsoleApp {
+    if (self.filtered.count == 0) return;
+    NSUInteger idx = (NSUInteger)MAX(0, MIN(self.focusedIndex, (NSInteger)self.filtered.count - 1));
+    [self launchEntryWithOptionalFlash:self.filtered[idx] containerUUID:nil forceJIT:nil];
+}
+
+- (void)editFocusedConsoleApp {
+    if (self.filtered.count == 0) return;
+    NSUInteger idx = (NSUInteger)MAX(0, MIN(self.focusedIndex, (NSInteger)self.filtered.count - 1));
+    [self openGameDetailEditorForEntry:self.filtered[idx]];
+}
+
+#pragma mark - Long Press (Drag-to-Reorder & Context Actions)
+
+- (void)handleLongPress:(UILongPressGestureRecognizer *)gesture {
+    CGPoint pt = [gesture locationInView:self.collectionView];
+    switch (gesture.state) {
+        case UIGestureRecognizerStateBegan: {
+            NSIndexPath *ip = [self.collectionView indexPathForItemAtPoint:pt];
+            if (!ip || ip.item >= (NSInteger)self.filtered.count) return;
+            self.pressIndexPath = ip;
+            self.pressEntry = self.filtered[(NSUInteger)ip.item];
+            self.pressStartPoint = pt;
+            self.movedDuringPress = NO;
+            self.draggingCell = NO;
+            self.menuShownDuringPress = NO;
+            LCATHapticImpact(UIImpactFeedbackStyleLight, 0.55);
+
+            NSInteger token = ++self.menuToken;
+            __weak typeof(self) weakSelf = self;
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.34 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                if (!weakSelf || weakSelf.menuToken != token || weakSelf.movedDuringPress || weakSelf.menuShownDuringPress || !weakSelf.pressEntry) return;
+                weakSelf.menuShownDuringPress = YES;
+                [weakSelf showActionMenuForEntry:weakSelf.pressEntry sourceCell:[weakSelf.collectionView cellForItemAtIndexPath:weakSelf.pressIndexPath]];
+            });
+            break;
+        }
+        case UIGestureRecognizerStateChanged: {
+            if (!self.pressEntry || self.menuShownDuringPress) return;
+            CGFloat dist = hypot(pt.x - self.pressStartPoint.x, pt.y - self.pressStartPoint.y);
+            if (!self.movedDuringPress && dist > 7.0 && self.searchBar.text.length == 0) {
+                self.movedDuringPress = YES;
+                self.menuToken++;
+                self.draggingCell = YES;
+                [self.collectionView beginInteractiveMovementForItemAtIndexPath:self.pressIndexPath];
+                LCATHapticImpact(UIImpactFeedbackStyleMedium, 0.7);
+            }
+            if (self.draggingCell) [self.collectionView updateInteractiveMovementTargetPosition:pt];
+            break;
+        }
+        case UIGestureRecognizerStateEnded: {
+            self.menuToken++;
+            if (self.draggingCell) {
+                self.draggingCell = NO;
+                [self.collectionView endInteractiveMovement];
+                [self persistCurrentAppOrder];
+            } else if (!self.menuShownDuringPress && self.pressEntry) {
+                [self showActionMenuForEntry:self.pressEntry sourceCell:[self.collectionView cellForItemAtIndexPath:self.pressIndexPath]];
+            }
+            self.pressEntry = nil;
+            break;
+        }
+        default: {
+            self.menuToken++;
+            if (self.draggingCell) {
+                self.draggingCell = NO;
+                [self.collectionView cancelInteractiveMovement];
+            }
+            self.pressEntry = nil;
+            break;
+        }
+    }
+}
+
+- (BOOL)collectionView:(UICollectionView *)collectionView canMoveItemAtIndexPath:(NSIndexPath *)indexPath {
+    return self.searchBar.text.length == 0;
+}
+
+- (void)collectionView:(UICollectionView *)collectionView moveItemAtIndexPath:(NSIndexPath *)src toIndexPath:(NSIndexPath *)dst {
+    if (self.searchBar.text.length > 0) return;
+    NSMutableArray<LCATAppEntry *> *mut = [self.filtered mutableCopy];
+    if ((NSUInteger)src.item >= mut.count) return;
+    LCATAppEntry *moved = mut[(NSUInteger)src.item];
+    [mut removeObjectAtIndex:(NSUInteger)src.item];
+    NSUInteger target = MIN((NSUInteger)dst.item, mut.count);
+    [mut insertObject:moved atIndex:target];
+    self.filtered = mut;
+    self.entries = mut;
+}
+
+- (void)persistCurrentAppOrder {
+    NSMutableArray<NSString *> *keys = [NSMutableArray arrayWithCapacity:self.filtered.count];
+    for (LCATAppEntry *e in self.filtered) [keys addObject:e.folderName];
+    LCATSettingsStore *s = [LCATSettingsStore shared];
+    s.appSortOrder = keys;
+    [s saveAndNotify];
+    [LCATHostBridge syncCustomSortOrderToLiveContainerIfEnabled:self.filtered];
+}
+
+- (void)showActionMenuForEntry:(LCATAppEntry *)entry sourceCell:(nullable UICollectionViewCell *)cell {
+    LCATGameCustomConfig *cfg = [[LCATSettingsStore shared] gameConfigForStorageKey:entry.storageKey];
+    NSString *title = cfg.customDisplayName.length ? cfg.customDisplayName : entry.originalName;
+    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:title message:entry.bundleId preferredStyle:UIAlertControllerStyleActionSheet];
+    __weak typeof(self) weakSelf = self;
+    [sheet addAction:[UIAlertAction actionWithTitle:@"游戏专属封面 / 名称 / 主题色" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+        [weakSelf openGameDetailEditorForEntry:entry];
+    }]];
+    [sheet addAction:[UIAlertAction actionWithTitle:@"立即启动" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+        [weakSelf launchEntryWithOptionalFlash:entry containerUUID:nil forceJIT:nil];
+    }]];
+    [sheet addAction:[UIAlertAction actionWithTitle:@"以 JIT 模式启动" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+        [weakSelf launchEntryWithOptionalFlash:entry containerUUID:nil forceJIT:@YES];
+    }]];
+    [sheet addAction:[UIAlertAction actionWithTitle:entry.isHidden ? @"取消隐藏" : @"隐藏应用" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+        NSError *err = nil;
+        if ([LCATHostBridge setEntry:entry hidden:!entry.isHidden error:&err]) {
+            [weakSelf refreshApps];
+        } else {
+            [weakSelf showAlertTitle:@"操作失败" message:err.localizedDescription ?: @"无法写入 LCAppInfo.plist"];
+        }
+    }]];
+    if (!entry.isShared) {
+        [sheet addAction:[UIAlertAction actionWithTitle:@"卸载应用" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a) {
+            [weakSelf confirmUninstallEntry:entry];
+        }]];
+    }
+    [sheet addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    if (sheet.popoverPresentationController && self.traitCollection.userInterfaceIdiom == UIUserInterfaceIdiomPad) {
+        sheet.popoverPresentationController.sourceView = cell ?: self.collectionView;
+        sheet.popoverPresentationController.sourceRect = cell ? cell.bounds : self.collectionView.bounds;
+    }
+    [self presentViewController:sheet animated:YES completion:nil];
+}
+
+- (void)openGameDetailEditorForEntry:(LCATAppEntry *)entry {
+    __weak typeof(self) weakSelf = self;
+    LCATGameDetailEditorViewController *ed = [[LCATGameDetailEditorViewController alloc] initWithAppEntry:entry onLaunchAction:^(NSString * _Nullable containerUUID, NSNumber * _Nullable forceJIT) {
+        [weakSelf launchEntryWithOptionalFlash:entry containerUUID:containerUUID forceJIT:forceJIT];
+    }];
+    UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:ed];
+    nav.modalPresentationStyle = UIModalPresentationPageSheet;
+    [self presentViewController:nav animated:YES completion:nil];
+}
+
+- (void)confirmUninstallEntry:(LCATAppEntry *)entry {
+    UIAlertController *al = [UIAlertController alertControllerWithTitle:[NSString stringWithFormat:@"卸载「%@」？", entry.originalName]
+                                                                message:@"将删除该应用包。如需彻底清理钥匙串或管理多容器，建议使用原版列表。"
+                                                         preferredStyle:UIAlertControllerStyleAlert];
+    [al addAction:[UIAlertAction actionWithTitle:@"仅卸载应用（保留存档）" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a) {
+        NSError *err = nil;
+        if ([LCATHostBridge uninstallEntry:entry deleteContainers:NO error:&err]) {
+            [self refreshApps];
+        } else {
+            [self showAlertTitle:@"卸载失败" message:err.localizedDescription ?: @"删除失败"];
+        }
+    }]];
+    [al addAction:[UIAlertAction actionWithTitle:@"卸载并删除数据容器" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a) {
+        NSError *err = nil;
+        if ([LCATHostBridge uninstallEntry:entry deleteContainers:YES error:&err]) {
+            [self refreshApps];
+        } else {
+            [self showAlertTitle:@"卸载失败" message:err.localizedDescription ?: @"删除失败"];
+        }
+    }]];
+    [al addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [self presentViewController:al animated:YES completion:nil];
+}
+
+#pragma mark - Triple-Tap Hidden Apps Unlock
+
+- (void)handleFooterTripleTap:(UITapGestureRecognizer *)tap {
+    if (self.hiddenUnlocked) return;
+    LAContext *ctx = [LAContext new];
+    NSError *err = nil;
+    if (![ctx canEvaluatePolicy:LAPolicyDeviceOwnerAuthentication error:&err]) {
+        if (err.code == LAErrorPasscodeNotSet) {
+            self.hiddenUnlocked = YES;
+            [self refreshApps];
+        } else {
+            [self showAlertTitle:@"无法解锁" message:@"设备未启用面容 ID 或锁屏密码。"];
+        }
+        return;
+    }
+    [ctx evaluatePolicy:LAPolicyDeviceOwnerAuthentication localizedReason:@"解锁隐藏应用" reply:^(BOOL ok, NSError *authErr) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (ok || authErr.code == LAErrorPasscodeNotSet) {
+                self.hiddenUnlocked = YES;
+                [self refreshApps];
+            }
+        });
+    }];
+}
+
+#pragma mark - Performance & Memory Guards
+
+- (void)suspendForBackgroundOrMultitask:(BOOL)purgeTextures {
+    [self.backgroundEngine suspendForBackgroundOrGameLaunch:purgeTextures];
+    [self.mascotView suspendForBackgroundOrGameLaunch:purgeTextures];
+    if (purgeTextures) {
+        [[LCATBGMManager shared] stopImmediatelyForGameLaunch];
+        [self.customAssetCache removeAllObjects];
+        [LCATHostBridge purgeIconCache];
+    } else {
+        [[LCATBGMManager shared] suspendForBackground];
+    }
+}
+
+- (void)resumeForForeground {
+    if ([LCATSettingsStore shared].layoutMode == LCATLayoutModeNativeList) return;
+    [self.backgroundEngine resumeForForeground];
+    [self.mascotView resumeForForeground];
+    [[LCATBGMManager shared] resumeForForeground];
+}
+
+- (void)handleMemoryWarningCleanup {
+    LCATLog(@"Memory warning received; purging all texture & icon caches");
+    [self.customAssetCache removeAllObjects];
+    [LCATHostBridge purgeIconCache];
+    [self.backgroundEngine suspendForBackgroundOrGameLaunch:YES];
+}
+
+- (void)showAlertTitle:(NSString *)title message:(NSString *)msg {
+    if (self.presentedViewController) return;
+    UIAlertController *al = [UIAlertController alertControllerWithTitle:title message:msg preferredStyle:UIAlertControllerStyleAlert];
+    [al addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleCancel handler:nil]];
+    [self presentViewController:al animated:YES completion:nil];
+}
+
+@end

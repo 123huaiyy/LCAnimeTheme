@@ -1,0 +1,78 @@
+{
+  "formatVersion": 1,
+  "id": "kaname-rana-matcha",
+  "name": "乐奈 · 抹茶野猫 (Kaname Rāna)",
+  "author": "LCAnimeTheme Default",
+  "version": "1.0.0",
+  "description": "以要乐奈为灵感的清新薄荷抹茶与异色瞳（琥珀金 × 宝石蓝）液态玻璃主题包，融合参考立绘、网络搜索官方表情与自制水晶装饰小图标。",
+  "themePresetId": "rana_matcha",
+  "layoutMode": 2,
+  "colors": {
+    "primary": "#47C778",
+    "secondary": "#E8B848",
+    "accent": "#5B8DEF",
+    "text": "#17332A",
+    "secondaryText": "#456B5E",
+    "cardBorder": "#B8F5D4"
+  },
+  "background": {
+    "portrait": "portrait_bg.jpg",
+    "landscape": "landscape_bg.jpg",
+    "blur": 0.08,
+    "brightness": 0.0,
+    "opacity": 0.96,
+    "scale": 1.0,
+    "offsetX": 0.0,
+    "offsetY": 0.0,
+    "cropMode": "fill",
+    "parallax": true
+  },
+  "particles": {
+    "enabled": true,
+    "type": "rana_matcha",
+    "density": 24,
+    "speed": 0.85
+  },
+  "glass": {
+    "enabled": true,
+    "preferNativeLiquidGlass": true,
+    "intensity": 0.78,
+    "cardOpacity": 0.72,
+    "navBarStyle": "glass",
+    "buttonStyle": "liquid_pill",
+    "popupStyle": "liquid_glass"
+  },
+  "mascot": {
+    "enabled": true,
+    "image": "mascot.png",
+    "x": 0.82,
+    "y": 0.76,
+    "scale": 0.92,
+    "opacity": 0.95,
+    "aboveApps": false,
+    "breathing": true,
+    "dialogues": [
+      "抹茶芭菲……还有吗？",
+      "おもしれーやつ，今天想玩哪款游戏？",
+      "喵～吉他的弦已经调好了，随时出发！",
+      "点击右上角可以切换六种二次元启动器布局哦～",
+      "薄荷与星空……感觉很舒服呢。"
+    ],
+    "timeGreetings": {
+      "dawn": "清晨的抹茶露珠……早安，要开始新的一天吗？",
+      "morning": "上午好！吉他练完了，现在轮到玩游戏啦～",
+      "afternoon": "午后时光，最适合来一份冰凉的抹茶芭菲！",
+      "evening": "傍晚的风很舒服，去 RiNG 还是打开游戏？",
+      "night": "夜深了喵，别太熬夜，早点休息哦～"
+    }
+  },
+  "decor": {
+    "paw": "decor/rana_paw.png",
+    "matcha": "decor/rana_matcha.png",
+    "pick": "decor/rana_pick.png",
+    "avatar": "decor/rana_char_icon.png",
+    "stampGuitar": "decor/rana_stamp_guitar.png",
+    "stampOmoshiree": "decor/rana_stamp_omoshiree.png"
+  },
+  "preview": "preview.png"
+}

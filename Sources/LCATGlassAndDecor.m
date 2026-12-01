@@ -1,0 +1,546 @@
+#import "LCATGlassAndDecor.h"
+#import "LCATCommon.h"
+#import "LCATEmbeddedAssets.h"
+#import <CoreText/CoreText.h>
+#import <QuartzCore/QuartzCore.h>
+#import <objc/message.h>
+#import <dlfcn.h>
+
+BOOL LCATIsNativeLiquidGlassAvailable(void) {
+    static BOOL available = NO;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        Class cls = NSClassFromString(@"UIGlassEffect");
+        if (cls != Nil) {
+            available = YES;
+        } else {
+            void *sym = dlsym(RTLD_DEFAULT, "_UISolariumEnabled");
+            if (sym) {
+                BOOL (*fn)(void) = (BOOL (*)(void))sym;
+                available = fn();
+            }
+        }
+    });
+    return available;
+}
+
+void LCATHapticImpact(UIImpactFeedbackStyle style, CGFloat baseIntensity) {
+    CGFloat strength = [LCATSettingsStore shared].hapticStrength;
+    if (strength <= 0.01) return;
+    CGFloat scaled = (CGFloat)LCATClamp(baseIntensity * (strength / 0.65), 0.15, 1.0);
+    UIImpactFeedbackGenerator *gen = [[UIImpactFeedbackGenerator alloc] initWithStyle:style];
+    [gen prepare];
+    if (@available(iOS 13.0, *)) {
+        [gen impactOccurredWithIntensity:scaled];
+    } else {
+        [gen impactOccurred];
+    }
+}
+
+void LCATHapticSelection(void) {
+    if ([LCATSettingsStore shared].hapticStrength <= 0.01) return;
+    UISelectionFeedbackGenerator *gen = [UISelectionFeedbackGenerator new];
+    [gen prepare];
+    [gen selectionChanged];
+}
+
+void LCATAnimateButtonGlow(UIView *view, UIColor *glowColor) {
+    LCATSettingsStore *store = [LCATSettingsStore shared];
+    if (!view || ![store effectiveAnimationsEnabled] || !store.animButtonGlowEnabled) return;
+    CGFloat dur = [store effectiveDuration:0.28];
+    if (dur <= 0.01) return;
+
+    CALayer *pulse = [CALayer layer];
+    pulse.frame = view.bounds;
+    pulse.cornerRadius = view.layer.cornerRadius;
+    pulse.borderWidth = 1.6;
+    pulse.borderColor = [glowColor colorWithAlphaComponent:0.85].CGColor;
+    pulse.backgroundColor = [glowColor colorWithAlphaComponent:0.16].CGColor;
+    [view.layer addSublayer:pulse];
+
+    CABasicAnimation *scale = [CABasicAnimation animationWithKeyPath:@"transform.scale"];
+    scale.fromValue = @(0.96);
+    scale.toValue = @(1.10);
+    CABasicAnimation *fade = [CABasicAnimation animationWithKeyPath:@"opacity"];
+    fade.fromValue = @(0.95);
+    fade.toValue = @(0.0);
+    CAAnimationGroup *group = [CAAnimationGroup animation];
+    group.animations = @[scale, fade];
+    group.duration = dur;
+    group.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
+    group.removedOnCompletion = NO;
+    group.fillMode = kCAFillModeForwards;
+    [pulse addAnimation:group forKey:@"lcatGlowPulse"];
+
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)((dur + 0.04) * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        [pulse removeFromSuperlayer];
+    });
+}
+
+UIColor *LCATReadableTextColorOverColor(UIColor *backgroundColor, UIColor *preferredColor) {
+    if (!backgroundColor) return preferredColor ?: UIColor.labelColor;
+    CGFloat br = 0, bg = 0, bb = 0, ba = 1;
+    if (![backgroundColor getRed:&br green:&bg blue:&bb alpha:&ba]) {
+        CGFloat w = 0.5;
+        [backgroundColor getWhite:&w alpha:&ba];
+        br = bg = bb = w;
+    }
+    CGFloat tr = 0, tg = 0, tb = 0, ta = 1;
+    UIColor *pref = preferredColor ?: UIColor.labelColor;
+    if (![pref getRed:&tr green:&tg blue:&tb alpha:&ta]) {
+        CGFloat w = 0;
+        [pref getWhite:&w alpha:&ta];
+        tr = tg = tb = w;
+    }
+    double lBg = LCATRelativeLuminance(br, bg, bb);
+    double lTx = LCATRelativeLuminance(tr, tg, tb);
+    if (LCATContrastRatio(lBg, lTx) >= 4.2) return pref;
+    return lBg < 0.42 ? [UIColor colorWithWhite:0.97 alpha:1.0] : [UIColor colorWithRed:0.08 green:0.14 blue:0.13 alpha:1.0];
+}
+
+void LCATStyleButton(UIButton *button, LCATButtonStyle style, UIColor *primary, UIColor *textColor, BOOL isDark) {
+    if (!button) return;
+    button.layer.cornerCurve = kCACornerCurveContinuous;
+    button.layer.cornerRadius = 15.0;
+    button.layer.shadowOpacity = 0.0;
+    switch (style) {
+        case LCATButtonStyleLiquidPill:
+            button.backgroundColor = [primary colorWithAlphaComponent:isDark ? 0.24 : 0.18];
+            button.layer.borderWidth = 1.0;
+            button.layer.borderColor = [UIColor.whiteColor colorWithAlphaComponent:isDark ? 0.24 : 0.62].CGColor;
+            button.tintColor = textColor;
+            [button setTitleColor:textColor forState:UIControlStateNormal];
+            break;
+        case LCATButtonStyleAnimeRim:
+            button.backgroundColor = isDark ? [UIColor colorWithWhite:0.06 alpha:0.58] : [UIColor colorWithWhite:1.0 alpha:0.65];
+            button.layer.borderWidth = 1.25;
+            button.layer.borderColor = [primary colorWithAlphaComponent:0.85].CGColor;
+            button.layer.shadowColor = primary.CGColor;
+            button.layer.shadowRadius = 7.0;
+            button.layer.shadowOffset = CGSizeZero;
+            button.layer.shadowOpacity = 0.28;
+            button.tintColor = primary;
+            [button setTitleColor:textColor forState:UIControlStateNormal];
+            break;
+        case LCATButtonStyleSoftPastel:
+            button.backgroundColor = [primary colorWithAlphaComponent:isDark ? 0.34 : 0.22];
+            button.layer.borderWidth = 0.5;
+            button.layer.borderColor = [primary colorWithAlphaComponent:0.35].CGColor;
+            button.tintColor = textColor;
+            [button setTitleColor:textColor forState:UIControlStateNormal];
+            break;
+        case LCATButtonStyleMinimal:
+            button.backgroundColor = [UIColor.clearColor colorWithAlphaComponent:0.0];
+            button.layer.borderWidth = 0.0;
+            button.tintColor = textColor;
+            [button setTitleColor:textColor forState:UIControlStateNormal];
+            break;
+    }
+}
+
+#pragma mark - LCATGlassView
+
+@interface LCATGlassView ()
+@property (nonatomic, strong) UIVisualEffectView *effectView;
+@property (nonatomic, strong) UIView *tintOverlayView;
+@property (nonatomic, strong) CAGradientLayer *specularRimLayer;
+@property (nonatomic, strong) UIView *innerContentView;
+@property (nonatomic) BOOL usingNativeGlass;
+@end
+
+@implementation LCATGlassView
+
+- (instancetype)initWithFrame:(CGRect)frame {
+    return [self initWithCornerRadius:18.0];
+}
+
+- (instancetype)initWithCornerRadius:(CGFloat)cornerRadius {
+    if ((self = [super initWithFrame:CGRectZero])) {
+        _cornerRadius = cornerRadius;
+        _interactiveGlass = NO;
+        self.backgroundColor = UIColor.clearColor;
+        self.clipsToBounds = YES;
+        self.layer.cornerCurve = kCACornerCurveContinuous;
+        self.layer.cornerRadius = cornerRadius;
+
+        _effectView = [[UIVisualEffectView alloc] initWithEffect:nil];
+        _effectView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        _effectView.userInteractionEnabled = NO;
+        [self addSubview:_effectView];
+
+        _tintOverlayView = [UIView new];
+        _tintOverlayView.userInteractionEnabled = NO;
+        [self addSubview:_tintOverlayView];
+
+        _specularRimLayer = [CAGradientLayer layer];
+        _specularRimLayer.startPoint = CGPointMake(0.15, 0.0);
+        _specularRimLayer.endPoint = CGPointMake(0.85, 1.0);
+        [self.layer addSublayer:_specularRimLayer];
+
+        _innerContentView = [UIView new];
+        _innerContentView.backgroundColor = UIColor.clearColor;
+        [self addSubview:_innerContentView];
+    }
+    return self;
+}
+
+- (UIView *)contentView {
+    return self.innerContentView;
+}
+
+- (void)setCornerRadius:(CGFloat)cornerRadius {
+    _cornerRadius = cornerRadius;
+    self.layer.cornerRadius = cornerRadius;
+    self.specularRimLayer.cornerRadius = cornerRadius;
+}
+
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    self.effectView.frame = self.bounds;
+    self.tintOverlayView.frame = self.bounds;
+    self.innerContentView.frame = self.bounds;
+    self.specularRimLayer.frame = self.bounds;
+    self.specularRimLayer.cornerRadius = self.cornerRadius;
+}
+
+- (nullable UIVisualEffect *)createNativeGlassEffectWithTint:(nullable UIColor *)tint {
+    Class glassCls = NSClassFromString(@"UIGlassEffect");
+    if (!glassCls) return nil;
+    id effect = nil;
+    SEL styleSel = NSSelectorFromString(@"effectWithStyle:");
+    if ([glassCls respondsToSelector:styleSel]) {
+        // UIGlassEffectStyleRegular == 0
+        effect = ((id (*)(id, SEL, NSInteger))objc_msgSend)(glassCls, styleSel, 0);
+    } else {
+        effect = [glassCls new];
+    }
+    if (![effect isKindOfClass:UIVisualEffect.class]) return nil;
+    SEL interactiveSel = NSSelectorFromString(@"setInteractive:");
+    if ([effect respondsToSelector:interactiveSel]) {
+        ((void (*)(id, SEL, BOOL))objc_msgSend)(effect, interactiveSel, self.interactiveGlass);
+    }
+    SEL tintSel = NSSelectorFromString(@"setTintColor:");
+    if (tint && [effect respondsToSelector:tintSel]) {
+        ((void (*)(id, SEL, id))objc_msgSend)(effect, tintSel, tint);
+    }
+    return (UIVisualEffect *)effect;
+}
+
+- (void)applyThemeWithTint:(nullable UIColor *)tintColor
+               borderColor:(nullable UIColor *)borderColor
+                   opacity:(CGFloat)opacity
+                    isDark:(BOOL)isDark
+              glassEnabled:(BOOL)glassEnabled
+         preferNativeGlass:(BOOL)preferNativeGlass
+            glassIntensity:(CGFloat)intensity {
+    CGFloat clampedOpacity = (CGFloat)LCATClamp(opacity, 0.08, 1.0);
+    CGFloat clampedGlass = (CGFloat)LCATClamp(intensity, 0.1, 1.0);
+    UIColor *baseTint = tintColor ?: (isDark ? [UIColor colorWithWhite:0.12 alpha:1.0] : UIColor.whiteColor);
+
+    self.usingNativeGlass = NO;
+    if (glassEnabled && preferNativeGlass && LCATIsNativeLiquidGlassAvailable()) {
+        UIColor *nativeTint = [baseTint colorWithAlphaComponent:MIN(0.32, clampedOpacity * 0.35)];
+        UIVisualEffect *native = [self createNativeGlassEffectWithTint:nativeTint];
+        if (native) {
+            self.effectView.effect = native;
+            self.effectView.alpha = clampedGlass;
+            self.effectView.hidden = NO;
+            self.usingNativeGlass = YES;
+        }
+    }
+
+    if (glassEnabled && !self.usingNativeGlass) {
+        UIBlurEffectStyle blurStyle = isDark ? UIBlurEffectStyleSystemUltraThinMaterialDark : UIBlurEffectStyleSystemUltraThinMaterialLight;
+        if (clampedGlass > 0.72) {
+            blurStyle = isDark ? UIBlurEffectStyleSystemThinMaterialDark : UIBlurEffectStyleSystemThinMaterialLight;
+        }
+        self.effectView.effect = [UIBlurEffect effectWithStyle:blurStyle];
+        self.effectView.alpha = (CGFloat)LCATClamp(clampedGlass * 0.94, 0.25, 0.96);
+        self.effectView.hidden = NO;
+    } else if (!glassEnabled) {
+        self.effectView.effect = nil;
+        self.effectView.hidden = YES;
+    }
+
+    // Translucent tint coat
+    CGFloat tintAlpha = glassEnabled ? (self.usingNativeGlass ? clampedOpacity * 0.22 : clampedOpacity * 0.42) : clampedOpacity;
+    self.tintOverlayView.backgroundColor = [baseTint colorWithAlphaComponent:tintAlpha];
+
+    // Specular optical sheen (Liquid Glass top highlight + subtle inner depth)
+    if (glassEnabled) {
+        self.specularRimLayer.hidden = NO;
+        CGFloat topHighlight = isDark ? 0.16 * clampedGlass : 0.45 * clampedGlass;
+        CGFloat botHighlight = isDark ? 0.03 : 0.08;
+        self.specularRimLayer.colors = @[
+            (id)[UIColor.whiteColor colorWithAlphaComponent:topHighlight].CGColor,
+            (id)[UIColor.whiteColor colorWithAlphaComponent:0.02].CGColor,
+            (id)[UIColor.whiteColor colorWithAlphaComponent:botHighlight].CGColor
+        ];
+        self.specularRimLayer.locations = @[@0.0, @0.45, @1.0];
+    } else {
+        self.specularRimLayer.hidden = YES;
+    }
+
+    // Crisp luminous rim border
+    UIColor *rim = borderColor ?: (isDark ? [UIColor colorWithWhite:1.0 alpha:0.24] : [UIColor colorWithWhite:1.0 alpha:0.70]);
+    self.layer.borderWidth = glassEnabled ? 1.0 : 0.75;
+    self.layer.borderColor = [rim colorWithAlphaComponent:glassEnabled ? (isDark ? 0.34 : 0.62) : 0.30].CGColor;
+}
+
+@end
+
+#pragma mark - LCATDecorOverlayView
+
+@interface LCATDecorOverlayView ()
+@property (nonatomic, strong) CAShapeLayer *hairlineLayer;
+@property (nonatomic, strong) UIImageView *topLeftEmblem;
+@property (nonatomic, strong) UIImageView *topRightEmblem;
+@property (nonatomic, strong) UIImageView *bottomCornerEmblem;
+@property (nonatomic) LCATDecorMotif currentMotif;
+@property (nonatomic) BOOL currentRanaMode;
+@property (nonatomic, strong) UIColor *currentAccent;
+@end
+
+@implementation LCATDecorOverlayView
+
+- (instancetype)initWithFrame:(CGRect)frame {
+    if ((self = [super initWithFrame:frame])) {
+        self.userInteractionEnabled = NO;
+        self.backgroundColor = UIColor.clearColor;
+        _hairlineLayer = [CAShapeLayer layer];
+        _hairlineLayer.fillColor = UIColor.clearColor.CGColor;
+        _hairlineLayer.lineWidth = 0.85;
+        [self.layer addSublayer:_hairlineLayer];
+
+        _topLeftEmblem = [UIImageView new];
+        _topLeftEmblem.contentMode = UIViewContentModeScaleAspectFit;
+        _topLeftEmblem.alpha = 0.75;
+        [self addSubview:_topLeftEmblem];
+
+        _topRightEmblem = [UIImageView new];
+        _topRightEmblem.contentMode = UIViewContentModeScaleAspectFit;
+        _topRightEmblem.alpha = 0.75;
+        [self addSubview:_topRightEmblem];
+
+        _bottomCornerEmblem = [UIImageView new];
+        _bottomCornerEmblem.contentMode = UIViewContentModeScaleAspectFit;
+        _bottomCornerEmblem.alpha = 0.62;
+        [self addSubview:_bottomCornerEmblem];
+    }
+    return self;
+}
+
+- (UIImage *)vectorMotifImageFor:(LCATDecorMotif)motif color:(UIColor *)color {
+    CGSize sz = CGSizeMake(32, 32);
+    UIGraphicsImageRenderer *r = [[UIGraphicsImageRenderer alloc] initWithSize:sz];
+    return [r imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
+        CGContextRef c = ctx.CGContext;
+        [color setFill];
+        [color setStroke];
+        CGFloat cx = 16, cy = 16;
+        switch (motif) {
+            case LCATDecorMotifStar:
+            case LCATDecorMotifSunHalo: {
+                UIBezierPath *p = [UIBezierPath bezierPath];
+                for (int i = 0; i < 8; i++) {
+                    CGFloat ang = (CGFloat)(i * M_PI / 4.0);
+                    CGFloat rad = (i % 2 == 0) ? 13.0 : 3.4;
+                    CGPoint pt = CGPointMake(cx + cos(ang) * rad, cy + sin(ang) * rad);
+                    if (i == 0) [p moveToPoint:pt]; else [p addLineToPoint:pt];
+                }
+                [p closePath];
+                [p fill];
+                break;
+            }
+            case LCATDecorMotifMoon: {
+                UIBezierPath *outer = [UIBezierPath bezierPathWithArcCenter:CGPointMake(cx, cy) radius:11 startAngle:0 endAngle:M_PI * 2 clockwise:YES];
+                [outer fill];
+                CGContextSetBlendMode(c, kCGBlendModeClear);
+                UIBezierPath *cut = [UIBezierPath bezierPathWithArcCenter:CGPointMake(cx + 5, cy - 3) radius:9.5 startAngle:0 endAngle:M_PI * 2 clockwise:YES];
+                [cut fill];
+                break;
+            }
+            case LCATDecorMotifButterfly: {
+                UIBezierPath *lw = [UIBezierPath bezierPathWithOvalInRect:CGRectMake(3, 6, 12, 11)];
+                UIBezierPath *rw = [UIBezierPath bezierPathWithOvalInRect:CGRectMake(17, 6, 12, 11)];
+                UIBezierPath *lb = [UIBezierPath bezierPathWithOvalInRect:CGRectMake(6, 16, 9, 10)];
+                UIBezierPath *rb = [UIBezierPath bezierPathWithOvalInRect:CGRectMake(17, 16, 9, 10)];
+                [lw fill]; [rw fill]; [lb fill]; [rb fill];
+                break;
+            }
+            case LCATDecorMotifSakura:
+            case LCATDecorMotifSpiderLily:
+            case LCATDecorMotifLeaf: {
+                for (int i = 0; i < 5; i++) {
+                    CGContextSaveGState(c);
+                    CGContextTranslateCTM(c, cx, cy);
+                    CGContextRotateCTM(c, (CGFloat)(i * (2.0 * M_PI / 5.0)));
+                    UIBezierPath *petal = [UIBezierPath bezierPathWithOvalInRect:CGRectMake(-3.5, -13, 7, 11)];
+                    [petal fill];
+                    CGContextRestoreGState(c);
+                }
+                break;
+            }
+            case LCATDecorMotifCrystal:
+            case LCATDecorMotifRanaCat:
+            default: {
+                UIBezierPath *diamond = [UIBezierPath bezierPath];
+                [diamond moveToPoint:CGPointMake(cx, 3)];
+                [diamond addLineToPoint:CGPointMake(27, cy)];
+                [diamond addLineToPoint:CGPointMake(cx, 29)];
+                [diamond addLineToPoint:CGPointMake(5, cy)];
+                [diamond closePath];
+                diamond.lineWidth = 1.6;
+                [diamond stroke];
+                UIBezierPath *inner = [UIBezierPath bezierPathWithOvalInRect:CGRectMake(cx - 3, cy - 3, 6, 6)];
+                [inner fill];
+                break;
+            }
+        }
+    }];
+}
+
+- (void)applyPreset:(LCATThemePreset *)preset accentColor:(UIColor *)accentColor ranaDecorMode:(BOOL)ranaDecorMode {
+    self.currentMotif = preset.decorMotif;
+    self.currentRanaMode = ranaDecorMode;
+    self.currentAccent = accentColor ?: preset.primaryColor;
+
+    self.hairlineLayer.strokeColor = [self.currentAccent colorWithAlphaComponent:preset.isDark ? 0.24 : 0.28].CGColor;
+    if (ranaDecorMode) {
+        self.topLeftEmblem.image = LCATRanaPawIcon();
+        self.topRightEmblem.image = LCATRanaPickIcon();
+        self.bottomCornerEmblem.image = LCATRanaMatchaIcon();
+        self.topLeftEmblem.alpha = 0.72;
+        self.topRightEmblem.alpha = 0.72;
+        self.bottomCornerEmblem.alpha = 0.52;
+    } else {
+        UIImage *motif = [self vectorMotifImageFor:preset.decorMotif color:[self.currentAccent colorWithAlphaComponent:0.75]];
+        self.topLeftEmblem.image = motif;
+        self.topRightEmblem.image = motif;
+        self.bottomCornerEmblem.image = nil;
+        self.topLeftEmblem.alpha = 0.55;
+        self.topRightEmblem.alpha = 0.55;
+    }
+    [self setNeedsLayout];
+}
+
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    CGFloat w = self.bounds.size.width;
+    CGFloat h = self.bounds.size.height;
+    if (w < 40 || h < 40) return;
+
+    UIEdgeInsets safe = self.safeAreaInsets;
+    CGFloat topY = MAX(14.0, safe.top + 6.0);
+    CGFloat botY = h - MAX(14.0, safe.bottom + 8.0);
+
+    // Subtle Genshin-style fine corner brackets & horizontal diamond ticks
+    UIBezierPath *p = [UIBezierPath bezierPath];
+    CGFloat m = 12.0, arm = 18.0;
+    // Top-left L
+    [p moveToPoint:CGPointMake(m, topY + arm)];
+    [p addLineToPoint:CGPointMake(m, topY)];
+    [p addLineToPoint:CGPointMake(m + arm, topY)];
+    // Top-right L
+    [p moveToPoint:CGPointMake(w - m - arm, topY)];
+    [p addLineToPoint:CGPointMake(w - m, topY)];
+    [p addLineToPoint:CGPointMake(w - m, topY + arm)];
+    // Bottom-left L
+    [p moveToPoint:CGPointMake(m, botY - arm)];
+    [p addLineToPoint:CGPointMake(m, botY)];
+    [p addLineToPoint:CGPointMake(m + arm, botY)];
+    // Bottom-right L
+    [p moveToPoint:CGPointMake(w - m - arm, botY)];
+    [p addLineToPoint:CGPointMake(w - m, botY)];
+    [p addLineToPoint:CGPointMake(w - m, botY - arm)];
+    self.hairlineLayer.path = p.CGPath;
+    self.hairlineLayer.frame = self.bounds;
+
+    CGFloat badgeSz = self.currentRanaMode ? 24.0 : 18.0;
+    self.topLeftEmblem.frame = CGRectMake(m + 4, topY + 4, badgeSz, badgeSz);
+    self.topRightEmblem.frame = CGRectMake(w - m - badgeSz - 4, topY + 4, badgeSz, badgeSz);
+    self.bottomCornerEmblem.frame = CGRectMake(m + 6, botY - badgeSz - 6, badgeSz, badgeSz);
+}
+
+@end
+
+#pragma mark - LCATFontManager
+
+@interface LCATFontManager ()
+@property (nonatomic, copy, nullable) NSString *loadedFontName;
+@property (nonatomic, copy, nullable) NSString *loadedFontPath;
+@end
+
+@implementation LCATFontManager
+
++ (instancetype)shared {
+    static LCATFontManager *inst = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ inst = [LCATFontManager new]; });
+    return inst;
+}
+
+- (BOOL)registerCustomFontAtRelativePath:(nullable NSString *)relativePath {
+    if (relativePath.length == 0 || !LCATIsSafeRelativePath(relativePath)) {
+        self.loadedFontName = nil;
+        self.loadedFontPath = nil;
+        return NO;
+    }
+    NSString *fullPath = [LCATSubdirectory(@"Fonts") stringByAppendingPathComponent:relativePath];
+    if (![NSFileManager.defaultManager fileExistsAtPath:fullPath]) {
+        return NO;
+    }
+    if ([self.loadedFontPath isEqualToString:fullPath] && self.loadedFontName.length > 0) {
+        return YES;
+    }
+    NSURL *url = [NSURL fileURLWithPath:fullPath];
+    CFErrorRef cfErr = NULL;
+    // Register for current process (OK if already registered)
+    CTFontManagerRegisterFontsForURL((__bridge CFURLRef)url, kCTFontManagerScopeProcess, &cfErr);
+    if (cfErr) CFRelease(cfErr);
+
+    NSArray *descs = (__bridge_transfer NSArray *)CTFontManagerCreateFontDescriptorsFromURL((__bridge CFURLRef)url);
+    if (descs.count > 0) {
+        CTFontDescriptorRef desc = (__bridge CTFontDescriptorRef)descs.firstObject;
+        NSString *psName = (__bridge_transfer NSString *)CTFontDescriptorCopyAttribute(desc, kCTFontNameAttribute);
+        if (psName.length > 0) {
+            self.loadedFontName = psName;
+            self.loadedFontPath = fullPath;
+            LCATLog(@"Registered custom font: %@", psName);
+            return YES;
+        }
+    }
+    return NO;
+}
+
+- (nullable NSString *)activeCustomFontPostScriptName {
+    return self.loadedFontName;
+}
+
+- (UIFont *)fontOfSize:(CGFloat)size weight:(UIFontWeight)weight {
+    LCATSettingsStore *store = [LCATSettingsStore shared];
+    CGFloat sz = (CGFloat)LCATClamp(size, 9.0, 40.0);
+    if ([store.fontStyleKey isEqualToString:@"custom"] && store.customFontPath.length > 0) {
+        if (!self.loadedFontName) {
+            [self registerCustomFontAtRelativePath:store.customFontPath];
+        }
+        if (self.loadedFontName.length > 0) {
+            UIFont *custom = [UIFont fontWithName:self.loadedFontName size:sz];
+            if (custom) return custom;
+        }
+    }
+    UIFont *base = [UIFont systemFontOfSize:sz weight:weight];
+    UIFontDescriptorSystemDesign design = UIFontDescriptorSystemDesignDefault;
+    if ([store.fontStyleKey isEqualToString:@"rounded"]) {
+        design = UIFontDescriptorSystemDesignRounded;
+    } else if ([store.fontStyleKey isEqualToString:@"serif"]) {
+        design = UIFontDescriptorSystemDesignSerif;
+    }
+    if (design != UIFontDescriptorSystemDesignDefault) {
+        UIFontDescriptor *desc = [base.fontDescriptor fontDescriptorWithDesign:design];
+        if (desc) return [UIFont fontWithDescriptor:desc size:sz];
+    }
+    return base;
+}
+
+@end

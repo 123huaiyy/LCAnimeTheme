@@ -1,0 +1,85 @@
+name: Build and Release LCAnimeTheme
+
+on:
+  push:
+    branches: [main]
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Inspect macOS & Xcode environment
+        run: |
+          sw_vers
+          xcode-select -p
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+
+      - name: Build, verify Mach-O, run tests, and pack default theme
+        run: |
+          chmod +x scripts/build.sh scripts/run_host_tests.sh scripts/verify_macho.py scripts/pack_default_theme.py
+          bash scripts/build.sh
+
+      - name: Upload verified build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: LCAnimeTheme-dist
+          path: |
+            dist/LCAnimeTheme.dylib
+            dist/LCAnimeTheme_v*.dylib
+            dist/KanameRana_Default.lctheme
+            dist/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish GitHub Release on tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="${GITHUB_REF_NAME}"
+          VERSION="$(tr -d '[:space:]' < VERSION)"
+          cat > dist/release_notes.md <<EOF
+          ## LCAnimeTheme ${TAG}（要乐奈 · 抹茶野猫默认版）
+
+          LiveContainer 二次元液态玻璃全局美化模块（独立 \`.dylib\`，无需修改 IPA）。
+
+          ### 包含文件
+          - \`LCAnimeTheme.dylib\`：iOS arm64 独立动态库（已通过 Mach-O 架构/平台/系统依赖严格校验与宿主侧单元测试）
+          - \`KanameRana_Default.lctheme\`：内置要乐奈（Kaname Rāna）参考立绘、网络官方表情拼接壁纸、Q 版透明看板娘与水晶小图标的默认主题包
+          - \`SHA256SUMS.txt\`：完整校验和
+
+          ### 重要说明（诚实声明）
+          - 本次发布已通过 GitHub Actions \`macos-15\` + Xcode iPhoneOS SDK 完整编译、\`codesign\` 严格校验、\`verify_macho.py\` Mach-O 依赖检查与宿主侧安全单元测试。
+          - **未经真机实测的功能均已在文档中明确标注**：导入 LiveContainer 后请使用当前证书重签并开启 Developer Settings 中的 \`Load Tweaks to LiveContainer Itself\`，如遇界面异常可一键切回「原版」列表或将 dylib 重命名为 \`.disabled\` 回退。
+          EOF
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" \
+              dist/LCAnimeTheme.dylib \
+              "dist/LCAnimeTheme_v${VERSION}.dylib" \
+              dist/KanameRana_Default.lctheme \
+              dist/SHA256SUMS.txt \
+              --clobber
+            gh release edit "$TAG" --notes-file dist/release_notes.md
+          else
+            gh release create "$TAG" \
+              dist/LCAnimeTheme.dylib \
+              "dist/LCAnimeTheme_v${VERSION}.dylib" \
+              dist/KanameRana_Default.lctheme \
+              dist/SHA256SUMS.txt \
+              --title "LCAnimeTheme ${TAG}" \
+              --notes-file dist/release_notes.md \
+              --latest
+          fi
