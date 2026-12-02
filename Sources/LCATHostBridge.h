@@ -65,6 +65,12 @@ NS_ASSUME_NONNULL_BEGIN
 + (BOOL)uninstallEntry:(LCATAppEntry *)entry deleteContainers:(BOOL)deleteContainers error:(NSError * _Nullable * _Nullable)error;
 + (void)syncCustomSortOrderToLiveContainerIfEnabled:(NSArray<LCATAppEntry *> *)orderedEntries;
 
+// Data folder resolution & opening in Files app (uses LiveContainer's shareddocuments:// scheme)
++ (nullable NSURL *)dataFolderURLForEntry:(LCATAppEntry *)entry containerUUID:(nullable NSString *)containerUUID;
++ (void)openDataFolderForEntry:(LCATAppEntry *)entry
+                 containerUUID:(nullable NSString *)containerUUID
+                    completion:(nullable void (^)(BOOL opened, NSString * _Nullable message, NSString * _Nullable folderPath))completion;
+
 // Multitask guest scene detection (pauses heavy animations when a LiveProcess guest is visible)
 + (BOOL)isMultitaskGuestVisibleInWindow:(nullable UIWindow *)window;
 

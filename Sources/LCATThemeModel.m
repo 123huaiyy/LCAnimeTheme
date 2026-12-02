@@ -245,6 +245,7 @@
     self.buttonStyle = LCATButtonStyleLiquidPill;
     self.popupStyle = LCATPopupStyleLiquidGlass;
     self.applyGlobalBarTheming = YES;
+    self.beautifyOtherPages = YES;
 
     self.portraitBackgroundPath = nil;
     self.landscapeBackgroundPath = nil;
@@ -369,6 +370,7 @@ static CGFloat LCATOptFloat(NSDictionary *d, NSString *k, CGFloat def, CGFloat l
     self.buttonStyle = (LCATButtonStyle)LCATOptInt(d, @"buttonStyle", self.buttonStyle, 0, 3);
     self.popupStyle = (LCATPopupStyle)LCATOptInt(d, @"popupStyle", self.popupStyle, 0, 3);
     self.applyGlobalBarTheming = LCATOptBool(d, @"applyGlobalBarTheming", self.applyGlobalBarTheming);
+    self.beautifyOtherPages = LCATOptBool(d, @"beautifyOtherPages", self.beautifyOtherPages);
 
     self.portraitBackgroundPath = LCATOptStr(d, @"portraitBackgroundPath", nil);
     self.landscapeBackgroundPath = LCATOptStr(d, @"landscapeBackgroundPath", nil);
@@ -453,6 +455,7 @@ static CGFloat LCATOptFloat(NSDictionary *d, NSString *k, CGFloat def, CGFloat l
     d[@"buttonStyle"] = @(self.buttonStyle);
     d[@"popupStyle"] = @(self.popupStyle);
     d[@"applyGlobalBarTheming"] = @(self.applyGlobalBarTheming);
+    d[@"beautifyOtherPages"] = @(self.beautifyOtherPages);
 
     if (self.portraitBackgroundPath.length) d[@"portraitBackgroundPath"] = self.portraitBackgroundPath;
     if (self.landscapeBackgroundPath.length) d[@"landscapeBackgroundPath"] = self.landscapeBackgroundPath;

@@ -10,6 +10,8 @@
 #import "LCATSettingsViewController.h"
 #import "LCATEmbeddedAssets.h"
 #import <LocalAuthentication/LocalAuthentication.h>
+#import <PhotosUI/PhotosUI.h>
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <QuartzCore/QuartzCore.h>
 
 @interface LCATPassThroughView : UIView
@@ -36,7 +38,7 @@ static void LCATCollectNativeSearchFields(UIView *view, UIView *skip, NSMutableA
     for (UIView *sub in view.subviews) LCATCollectNativeSearchFields(sub, skip, outFrames);
 }
 
-@interface LCATLauncherViewController () <UICollectionViewDataSource, UICollectionViewDelegateFlowLayout, UISearchBarDelegate, UIScrollViewDelegate>
+@interface LCATLauncherViewController () <UICollectionViewDataSource, UICollectionViewDelegateFlowLayout, UISearchBarDelegate, UIScrollViewDelegate, PHPickerViewControllerDelegate, UIDocumentPickerDelegate>
 @property (nonatomic, strong) UIView *launcherPanel;
 @property (nonatomic, strong) LCATBackgroundEngineView *backgroundEngine;
 @property (nonatomic, strong) LCATMascotView *mascotView;
@@ -88,6 +90,7 @@ static void LCATCollectNativeSearchFields(UIView *view, UIView *skip, NSMutableA
 @property (nonatomic) BOOL menuShownDuringPress;
 @property (nonatomic) NSInteger menuToken;
 
+@property (nonatomic, strong, nullable) LCATAppEntry *pendingQuickIconEntry;
 @property (nonatomic, strong, nullable) id nativeSearchObserver;
 @end
 
@@ -327,13 +330,20 @@ static void LCATCollectNativeSearchFields(UIView *view, UIView *skip, NSMutableA
     BOOL hasNativeTopSearch = !CGRectIsEmpty(nativeSearch);
     self.searchGlassWrap.hidden = hasNativeTopSearch;
 
+    CGFloat winSafeTop = self.view.window ? self.view.window.safeAreaInsets.top : safe.top;
+    CGFloat navBarY = winSafeTop;
+    if (self.navigationController && !self.navigationController.navigationBarHidden && self.navigationController.navigationBar) {
+        CGRect nb = [self.navigationController.navigationBar convertRect:self.navigationController.navigationBar.bounds toView:self.view];
+        navBarY = MAX(winSafeTop, nb.origin.y);
+    }
+    CGFloat toolbarBottom = MAX(winSafeTop + 48.0, navBarY + 50.0);
     CGFloat top = [self hostTopInset];
-    if (!hasNativeTopSearch && s.navBarStyle == LCATNavBarStyleCompact) {
-        top = MAX(safe.top + 4.0, top - 36.0);
-    } else if (hasNativeTopSearch) {
-        top = MAX(top, CGRectGetMaxY(nativeSearch) + 4.0);
+    if (hasNativeTopSearch) {
+        top = MAX(toolbarBottom + 4.0, CGRectGetMaxY(nativeSearch) + 4.0);
+    } else if (s.navBarStyle == LCATNavBarStyleCompact) {
+        top = toolbarBottom + 4.0;
     } else {
-        top = MAX(safe.top + 6.0, top - 28.0);
+        top = toolbarBottom + 10.0;
     }
 
     self.lastTopInset = [self hostTopInset];
@@ -1055,7 +1065,16 @@ static void LCATCollectNativeSearchFields(UIView *view, UIView *skip, NSMutableA
     NSString *title = cfg.customDisplayName.length ? cfg.customDisplayName : entry.originalName;
     UIAlertController *sheet = [UIAlertController alertControllerWithTitle:title message:entry.bundleId preferredStyle:UIAlertControllerStyleActionSheet];
     __weak typeof(self) weakSelf = self;
-    [sheet addAction:[UIAlertAction actionWithTitle:@"游戏专属封面 / 名称 / 主题色" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+    [sheet addAction:[UIAlertAction actionWithTitle:@"更换图标" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+        [weakSelf quickChangeIconForEntry:entry];
+    }]];
+    [sheet addAction:[UIAlertAction actionWithTitle:@"更换名称" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+        [weakSelf quickRenameEntry:entry];
+    }]];
+    [sheet addAction:[UIAlertAction actionWithTitle:@"打开数据文件夹" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+        [weakSelf openDataFolderForEntry:entry];
+    }]];
+    [sheet addAction:[UIAlertAction actionWithTitle:@"游戏专属封面 / 主题色 / 简介" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
         [weakSelf openGameDetailEditorForEntry:entry];
     }]];
     [sheet addAction:[UIAlertAction actionWithTitle:@"立即启动" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
@@ -1083,6 +1102,153 @@ static void LCATCollectNativeSearchFields(UIView *view, UIView *skip, NSMutableA
         sheet.popoverPresentationController.sourceRect = cell ? cell.bounds : self.collectionView.bounds;
     }
     [self presentViewController:sheet animated:YES completion:nil];
+}
+
+#pragma mark - Quick Rename / Quick Icon Change / Open Data Folder
+
+- (void)quickRenameEntry:(LCATAppEntry *)entry {
+    LCATGameCustomConfig *cfg = [[LCATSettingsStore shared] gameConfigForStorageKey:entry.storageKey];
+    UIAlertController *al = [UIAlertController alertControllerWithTitle:@"更换显示名称"
+                                                                message:@"仅修改启动器显示名称，不会修改原 IPA 或 Bundle ID；留空可恢复原名。"
+                                                         preferredStyle:UIAlertControllerStyleAlert];
+    [al addTextFieldWithConfigurationHandler:^(UITextField *tf) {
+        tf.text = cfg.customDisplayName.length ? cfg.customDisplayName : entry.originalName;
+        tf.placeholder = entry.originalName;
+        tf.clearButtonMode = UITextFieldViewModeWhileEditing;
+    }];
+    [al addAction:[UIAlertAction actionWithTitle:@"保存" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+        NSString *val = [al.textFields.firstObject.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] ?: @"";
+        cfg.customDisplayName = (val.length > 0 && ![val isEqualToString:entry.originalName]) ? val : nil;
+        [[LCATSettingsStore shared] saveGameConfig:cfg];
+    }]];
+    [al addAction:[UIAlertAction actionWithTitle:@"恢复原名" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a) {
+        cfg.customDisplayName = nil;
+        [[LCATSettingsStore shared] saveGameConfig:cfg];
+    }]];
+    [al addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [self presentViewController:al animated:YES completion:nil];
+}
+
+- (void)quickChangeIconForEntry:(LCATAppEntry *)entry {
+    self.pendingQuickIconEntry = entry;
+    LCATGameCustomConfig *cfg = [[LCATSettingsStore shared] gameConfigForStorageKey:entry.storageKey];
+    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"更换应用图标"
+                                                                   message:@"仅修改启动器图标显示，不改动原 IPA 签名。"
+                                                            preferredStyle:UIAlertControllerStyleActionSheet];
+    __weak typeof(self) weakSelf = self;
+    [sheet addAction:[UIAlertAction actionWithTitle:@"从相册选择图片" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+        PHPickerConfiguration *pc = [[PHPickerConfiguration alloc] init];
+        pc.filter = [PHPickerFilter imagesFilter];
+        pc.selectionLimit = 1;
+        PHPickerViewController *picker = [[PHPickerViewController alloc] initWithConfiguration:pc];
+        picker.delegate = weakSelf;
+        [weakSelf presentViewController:picker animated:YES completion:nil];
+    }]];
+    [sheet addAction:[UIAlertAction actionWithTitle:@"从「文件」导入图片" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+        UIDocumentPickerViewController *doc = [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[UTTypeImage] asCopy:YES];
+        doc.delegate = weakSelf;
+        [weakSelf presentViewController:doc animated:YES completion:nil];
+    }]];
+    if (cfg.customIconFile.length > 0) {
+        [sheet addAction:[UIAlertAction actionWithTitle:@"恢复原版图标" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a) {
+            cfg.customIconFile = nil;
+            [[LCATSettingsStore shared] saveGameConfig:cfg];
+            weakSelf.pendingQuickIconEntry = nil;
+        }]];
+    }
+    [sheet addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:^(UIAlertAction *a) {
+        weakSelf.pendingQuickIconEntry = nil;
+    }]];
+    sheet.popoverPresentationController.sourceView = self.view;
+    [self presentViewController:sheet animated:YES completion:nil];
+}
+
+- (void)saveQuickCustomIconImage:(nullable UIImage *)image {
+    LCATAppEntry *entry = self.pendingQuickIconEntry;
+    self.pendingQuickIconEntry = nil;
+    if (!entry || !image) return;
+    CGFloat maxSide = 512.0;
+    CGSize sz = image.size;
+    CGFloat ratio = MIN(1.0, maxSide / MAX(1.0, MAX(sz.width, sz.height)));
+    if (ratio < 1.0) {
+        CGSize target = CGSizeMake(round(sz.width * ratio), round(sz.height * ratio));
+        UIGraphicsImageRenderer *r = [[UIGraphicsImageRenderer alloc] initWithSize:target];
+        image = [r imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
+            [image drawInRect:CGRectMake(0, 0, target.width, target.height)];
+        }];
+    }
+    NSData *png = UIImagePNGRepresentation(image);
+    if (!png) return;
+    NSString *dir = [[LCATSettingsStore shared] directoryForGameStorageKey:entry.storageKey];
+    NSString *fname = @"custom_icon.png";
+    if ([png writeToFile:[dir stringByAppendingPathComponent:fname] atomically:YES]) {
+        LCATGameCustomConfig *cfg = [[LCATSettingsStore shared] gameConfigForStorageKey:entry.storageKey];
+        cfg.customIconFile = fname;
+        [[LCATSettingsStore shared] saveGameConfig:cfg];
+    }
+}
+
+- (void)picker:(PHPickerViewController *)picker didFinishPicking:(NSArray<PHPickerResult *> *)results {
+    [picker dismissViewControllerAnimated:YES completion:nil];
+    NSItemProvider *prov = results.firstObject.itemProvider;
+    if (!prov || ![prov canLoadObjectOfClass:UIImage.class]) {
+        self.pendingQuickIconEntry = nil;
+        return;
+    }
+    __weak typeof(self) weakSelf = self;
+    [prov loadObjectOfClass:UIImage.class completionHandler:^(id<NSItemProviderReading> obj, NSError *err) {
+        UIImage *img = [obj isKindOfClass:UIImage.class] ? (UIImage *)obj : nil;
+        dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf saveQuickCustomIconImage:img]; });
+    }];
+}
+
+- (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
+    NSURL *url = urls.firstObject;
+    UIImage *img = url ? [UIImage imageWithContentsOfFile:url.path] : nil;
+    [self saveQuickCustomIconImage:img];
+}
+
+- (void)documentPickerWasCancelled:(UIDocumentPickerViewController *)controller {
+    self.pendingQuickIconEntry = nil;
+}
+
+- (void)openDataFolderForEntry:(LCATAppEntry *)entry {
+    if (!entry.isShared && entry.containers.count > 1) {
+        UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"选择要打开的数据容器" message:nil preferredStyle:UIAlertControllerStyleActionSheet];
+        __weak typeof(self) weakSelf = self;
+        for (NSDictionary *c in entry.containers) {
+            if (![c isKindOfClass:NSDictionary.class]) continue;
+            NSString *name = [c[@"name"] isKindOfClass:NSString.class] ? c[@"name"] : @"默认容器";
+            NSString *folder = [c[@"folderName"] isKindOfClass:NSString.class] ? c[@"folderName"] : nil;
+            if (folder.length == 0) continue;
+            NSString *label = [folder isEqualToString:entry.dataUUID] ? [name stringByAppendingString:@"（当前默认）"] : name;
+            [sheet addAction:[UIAlertAction actionWithTitle:label style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+                [weakSelf performOpenDataFolderForEntry:entry containerUUID:folder];
+            }]];
+        }
+        [sheet addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+        sheet.popoverPresentationController.sourceView = self.view;
+        [self presentViewController:sheet animated:YES completion:nil];
+        return;
+    }
+    [self performOpenDataFolderForEntry:entry containerUUID:nil];
+}
+
+- (void)performOpenDataFolderForEntry:(LCATAppEntry *)entry containerUUID:(nullable NSString *)containerUUID {
+    __weak typeof(self) weakSelf = self;
+    [LCATHostBridge openDataFolderForEntry:entry containerUUID:containerUUID completion:^(BOOL opened, NSString * _Nullable message, NSString * _Nullable folderPath) {
+        if (opened) return;
+        UIAlertController *al = [UIAlertController alertControllerWithTitle:@"数据文件夹"
+                                                                    message:message ?: @"无法打开数据文件夹"
+                                                             preferredStyle:UIAlertControllerStyleAlert];
+        if (folderPath.length > 0) {
+            [al addAction:[UIAlertAction actionWithTitle:@"复制目录路径" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+                UIPasteboard.generalPasteboard.string = folderPath;
+            }]];
+        }
+        [al addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleCancel handler:nil]];
+        [weakSelf presentViewController:al animated:YES completion:nil];
+    }];
 }
 
 - (void)openGameDetailEditorForEntry:(LCATAppEntry *)entry {

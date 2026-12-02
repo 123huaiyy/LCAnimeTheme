@@ -36,7 +36,6 @@ jobs:
           name: LCAnimeTheme-dist
           path: |
             dist/LCAnimeTheme.dylib
-            dist/LCAnimeTheme_v*.dylib
             dist/KanameRana_Default.lctheme
             dist/SHA256SUMS.txt
           if-no-files-found: error
@@ -49,26 +48,26 @@ jobs:
         run: |
           set -euo pipefail
           TAG="${GITHUB_REF_NAME}"
-          VERSION="$(tr -d '[:space:]' < VERSION)"
           cat > dist/release_notes.md <<EOF
-          ## LCAnimeTheme ${TAG}（要乐奈 · 抹茶野猫默认版）
+          ## LCAnimeTheme ${TAG}（要乐奈 · 抹茶野猫液态玻璃版）
 
           LiveContainer 二次元液态玻璃全局美化模块（独立 \`.dylib\`，无需修改 IPA）。
 
-          ### 包含文件
-          - \`LCAnimeTheme.dylib\`：iOS arm64 独立动态库（已通过 Mach-O 架构/平台/系统依赖严格校验与宿主侧单元测试）
-          - \`KanameRana_Default.lctheme\`：内置要乐奈（Kaname Rāna）参考立绘、网络官方表情拼接壁纸、Q 版透明看板娘与水晶小图标的默认主题包
-          - \`SHA256SUMS.txt\`：完整校验和
+          ### 本次更新内容 (${TAG})
+          - 长按应用菜单直接新增 **「更换图标」**、**「更换名称」** 与 **「打开数据文件夹」**（调用系统「文件」App `shareddocuments://` 直接跳转，多容器支持选择）
+          - 新增 **全局其他页面美化**（自动为 **源 / 模块 / 设置** 等全部 LiveContainer 页面叠加柔和毛玻璃主题背景、半透明列表卡片与要乐奈装饰角标，可在设置中一键开关）
+          - 优化 iOS 26 真机顶部安全区：修复顶部角标与灵动岛状态栏时间/电量重叠，收紧原生工具栏与主题顶栏间距
+          - 精简 Release 仅发布单个标准 \`LCAnimeTheme.dylib\`，避免重复下载困惑
 
-          ### 重要说明（诚实声明）
-          - 本次发布已通过 GitHub Actions \`macos-15\` + Xcode iPhoneOS SDK 完整编译、\`codesign\` 严格校验、\`verify_macho.py\` Mach-O 依赖检查与宿主侧安全单元测试。
-          - **未经真机实测的功能均已在文档中明确标注**：导入 LiveContainer 后请使用当前证书重签并开启 Developer Settings 中的 \`Load Tweaks to LiveContainer Itself\`，如遇界面异常可一键切回「原版」列表或将 dylib 重命名为 \`.disabled\` 回退。
+          ### 包含文件
+          - \`LCAnimeTheme.dylib\`：iOS arm64 独立动态库（零警告编译 + Mach-O 严格校验 + 宿主侧安全单元测试）
+          - \`KanameRana_Default.lctheme\`：要乐奈（Kaname Rāna）默认主题包（拼接壁纸 + 透明 Q 版看板娘 + 水晶小图标）
+          - \`SHA256SUMS.txt\`：SHA-256 校验和
           EOF
 
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" \
               dist/LCAnimeTheme.dylib \
-              "dist/LCAnimeTheme_v${VERSION}.dylib" \
               dist/KanameRana_Default.lctheme \
               dist/SHA256SUMS.txt \
               --clobber
@@ -76,7 +75,6 @@ jobs:
           else
             gh release create "$TAG" \
               dist/LCAnimeTheme.dylib \
-              "dist/LCAnimeTheme_v${VERSION}.dylib" \
               dist/KanameRana_Default.lctheme \
               dist/SHA256SUMS.txt \
               --title "LCAnimeTheme ${TAG}" \

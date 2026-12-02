@@ -7,6 +7,7 @@
 #import "LCATThemeModel.h"
 #import "LCATLauncherViewController.h"
 #import "LCATAudioAndMascot.h"
+#import "LCATPageBeautifier.h"
 
 static const void *kLCATOverlayAssocKey = &kLCATOverlayAssocKey;
 static NSHashTable<LCATLauncherViewController *> *LCATActiveLaunchers = nil;
@@ -53,6 +54,8 @@ static void LCATDiscoveryTick(void) {
                 multitaskGuestOnScreen = YES;
             }
             UIViewController *host = LCATFindMyAppsHostController(window.rootViewController);
+            // Beautify secondary pages (Sources, Tweaks, Settings & pushed detail views)
+            [[LCATPageBeautifier shared] refreshWindow:window skippingViewController:host];
             if (!host) continue;
 
             LCATLauncherViewController *launcher = objc_getAssociatedObject(host, kLCATOverlayAssocKey);
@@ -96,8 +99,10 @@ static void LCATDiscoveryTick(void) {
         for (LCATLauncherViewController *vc in LCATActiveLaunchers) {
             [vc suspendForBackgroundOrMultitask:YES];
         }
+        [[LCATPageBeautifier shared] suspendAndPurgeTextures:YES];
     } else if (!multitaskGuestOnScreen && LCATMultitaskSuspended) {
         LCATMultitaskSuspended = NO;
+        [[LCATPageBeautifier shared] resumeIfNeeded];
         for (LCATLauncherViewController *vc in LCATActiveLaunchers) {
             if ([visibleLaunchers containsObject:vc]) [vc resumeForForeground];
         }
@@ -159,10 +164,12 @@ static void LCAnimeThemeInitialize(void) {
                 for (LCATLauncherViewController *vc in LCATActiveLaunchers) {
                     [vc suspendForBackgroundOrMultitask:YES];
                 }
+                [[LCATPageBeautifier shared] suspendAndPurgeTextures:YES];
             }];
             [nc addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
                 LCATDiscoveryTick();
                 if (!LCATMultitaskSuspended) {
+                    [[LCATPageBeautifier shared] resumeIfNeeded];
                     for (LCATLauncherViewController *vc in LCATActiveLaunchers) {
                         [vc refreshApps];
                         [vc resumeForForeground];
@@ -173,6 +180,10 @@ static void LCAnimeThemeInitialize(void) {
                 for (LCATLauncherViewController *vc in LCATActiveLaunchers) {
                     [vc handleMemoryWarningCleanup];
                 }
+                [[LCATPageBeautifier shared] suspendAndPurgeTextures:YES];
+            }];
+            [nc addObserverForName:LCATPrepareForGameLaunchNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
+                [[LCATPageBeautifier shared] suspendAndPurgeTextures:YES];
             }];
             [nc addObserverForName:NSProcessInfoPowerStateDidChangeNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
                 [NSNotificationCenter.defaultCenter postNotificationName:LCATSettingsDidChangeNotification object:[LCATSettingsStore shared]];

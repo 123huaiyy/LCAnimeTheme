@@ -46,7 +46,7 @@ typedef NS_ENUM(NSInteger, LCATGameAssetSlot) {
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
     switch (section) {
-        case 0: return 3; // Quick Launch / JIT Launch / Container Launch
+        case 0: return 4; // Quick Launch / JIT Launch / Container Launch / Open Data Folder
         case 1: return 3; // Custom Display Name / Game Bio / Theme Color
         case 2: return 4; // Icon / Portrait Cover / Landscape Cover / Detail Background
         case 3: return 1; // Reset Game Overrides
@@ -80,10 +80,15 @@ typedef NS_ENUM(NSInteger, LCATGameAssetSlot) {
             cell.imageView.image = [UIImage systemImageNamed:@"bolt.fill"];
             cell.imageView.tintColor = UIColor.systemOrangeColor;
             cell.detailTextLabel.text = self.entry.isJITNeeded ? @"已标记需 JIT" : @"临时强制 JIT";
-        } else {
+        } else if (indexPath.row == 2) {
             cell.textLabel.text = @"选择数据容器启动";
             cell.imageView.image = [UIImage systemImageNamed:@"shippingbox.fill"];
             cell.detailTextLabel.text = [NSString stringWithFormat:@"%lu 个容器", (unsigned long)self.entry.containers.count];
+        } else {
+            cell.textLabel.text = @"打开数据文件夹";
+            cell.imageView.image = [UIImage systemImageNamed:@"folder.fill"];
+            cell.imageView.tintColor = [LCATSettingsStore.shared resolvedPrimaryColor];
+            cell.detailTextLabel.text = self.entry.isShared ? @"共享容器" : @"系统文件";
         }
     } else if (indexPath.section == 1) {
         if (indexPath.row == 0) {
@@ -136,8 +141,20 @@ typedef NS_ENUM(NSInteger, LCATGameAssetSlot) {
             [self dismissViewControllerAnimated:YES completion:^{
                 if (self.launchAction) self.launchAction(nil, @YES);
             }];
-        } else {
+        } else if (indexPath.row == 2) {
             [self pickContainerToLaunch];
+        } else {
+            [LCATHostBridge openDataFolderForEntry:self.entry containerUUID:nil completion:^(BOOL opened, NSString * _Nullable message, NSString * _Nullable folderPath) {
+                if (opened) return;
+                UIAlertController *al = [UIAlertController alertControllerWithTitle:@"数据文件夹" message:message ?: @"无法打开" preferredStyle:UIAlertControllerStyleAlert];
+                if (folderPath.length) {
+                    [al addAction:[UIAlertAction actionWithTitle:@"复制路径" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+                        UIPasteboard.generalPasteboard.string = folderPath;
+                    }]];
+                }
+                [al addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleCancel handler:nil]];
+                [self presentViewController:al animated:YES completion:nil];
+            }];
         }
     } else if (indexPath.section == 1) {
         if (indexPath.row == 0) [self promptTextForTitle:@"自定义显示名称" current:self.config.customDisplayName placeholder:self.entry.originalName handler:^(NSString *val) {

@@ -443,6 +443,78 @@ static NSString *LCATSafeString(id val) {
     [group setObject:nativeOrder forKey:@"LCCustomSortOrder"];
 }
 
++ (nullable NSString *)resolvedContainerFolderForEntry:(LCATAppEntry *)entry explicitUUID:(nullable NSString *)containerUUID {
+    if (containerUUID.length > 0 && LCATIsSafeRelativePath(containerUUID)) return containerUUID;
+    if (entry.dataUUID.length > 0 && LCATIsSafeRelativePath(entry.dataUUID)) return entry.dataUUID;
+    for (NSDictionary *c in entry.containers) {
+        if (![c isKindOfClass:NSDictionary.class]) continue;
+        NSString *folder = LCATSafeString(c[@"folderName"]);
+        if (folder.length > 0 && LCATIsSafeRelativePath(folder)) return folder;
+    }
+    return nil;
+}
+
++ (nullable NSURL *)dataFolderURLForEntry:(LCATAppEntry *)entry containerUUID:(nullable NSString *)containerUUID {
+    if (!entry) return nil;
+    NSFileManager *fm = NSFileManager.defaultManager;
+    NSString *folder = [self resolvedContainerFolderForEntry:entry explicitUUID:containerUUID];
+    if (entry.isShared) {
+        NSURL *groupURL = LCATSendId(NSClassFromString(@"LCSharedUtils"), @"appGroupPath");
+        if (![groupURL isKindOfClass:NSURL.class]) {
+            NSString *groupStr = LCATSafeString(LCATSendId(NSUserDefaults.class, @"lcAppGroupPath"));
+            if (groupStr.length > 0) groupURL = [NSURL fileURLWithPath:groupStr];
+        }
+        if (!groupURL) {
+            groupURL = [fm containerURLForSecurityApplicationGroupIdentifier:@"group.com.SideStore.SideStore"];
+        }
+        if (!groupURL) return nil;
+        NSURL *dataRoot = [groupURL URLByAppendingPathComponent:@"LiveContainer/Data/Application"];
+        return folder.length ? [dataRoot URLByAppendingPathComponent:folder] : dataRoot;
+    } else {
+        NSURL *docs = [fm URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].lastObject;
+        if (!docs) return nil;
+        NSURL *dataRoot = [docs URLByAppendingPathComponent:@"Data/Application"];
+        return folder.length ? [dataRoot URLByAppendingPathComponent:folder] : dataRoot;
+    }
+}
+
++ (void)openDataFolderForEntry:(LCATAppEntry *)entry
+                 containerUUID:(nullable NSString *)containerUUID
+                    completion:(nullable void (^)(BOOL opened, NSString * _Nullable message, NSString * _Nullable folderPath))completion {
+    if (!entry) {
+        if (completion) completion(NO, @"无效的应用条目", nil);
+        return;
+    }
+    NSURL *folderURL = [self dataFolderURLForEntry:entry containerUUID:containerUUID];
+    NSString *folderPath = folderURL.path;
+    if (folderPath.length == 0) {
+        if (completion) completion(NO, @"未找到该应用的数据容器目录，请先启动一次应用生成数据容器。", nil);
+        return;
+    }
+    if (entry.isShared) {
+        // Matches upstream LiveContainer behavior: Files app's shareddocuments:// only opens private Documents/.
+        if (completion) completion(NO, @"该应用为共享应用，其数据位于 App Group 容器内，iOS「文件」无法直接通过快捷链接跳转。您可以复制路径或在原版列表将其转为私有应用。", folderPath);
+        return;
+    }
+    if (![NSFileManager.defaultManager fileExistsAtPath:folderPath]) {
+        [NSFileManager.defaultManager createDirectoryAtPath:folderPath withIntermediateDirectories:YES attributes:nil error:nil];
+    }
+    NSString *encodedPath = [folderPath stringByAddingPercentEncodingWithAllowedCharacters:NSCharacterSet.URLPathAllowedCharacterSet] ?: folderPath;
+    NSURL *filesURL = [NSURL URLWithString:[@"shareddocuments://" stringByAppendingString:encodedPath]];
+    if (!filesURL) {
+        if (completion) completion(NO, @"无法构造「文件」App 跳转链接。", folderPath);
+        return;
+    }
+    LCATLog(@"Opening app data folder in Files app");
+    [UIApplication.sharedApplication openURL:filesURL options:@{} completionHandler:^(BOOL success) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (completion) {
+                completion(success, success ? nil : @"未能拉起系统「文件」App，请确认已安装系统「文件」应用。", folderPath);
+            }
+        });
+    }];
+}
+
 static BOOL LCATViewHasMultitaskGuest(UIView *view, NSUInteger depth) {
     if (!view || view.hidden || view.alpha < 0.01 || depth > 8) return NO;
     NSString *clsName = NSStringFromClass(view.class);

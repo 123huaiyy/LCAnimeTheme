@@ -153,6 +153,7 @@ typedef NS_ENUM(NSInteger, LCATDecorMotif) {
 @property (nonatomic) LCATButtonStyle buttonStyle;
 @property (nonatomic) LCATPopupStyle popupStyle;
 @property (nonatomic) BOOL applyGlobalBarTheming;
+@property (nonatomic) BOOL beautifyOtherPages;        // 美化 源/模块/设置 等其他页面
 
 // Background (Portrait & Landscape separate!)
 @property (nonatomic, copy, nullable) NSString *portraitBackgroundPath;  // relative inside Backgrounds/

@@ -62,6 +62,7 @@ xcrun --sdk iphoneos clang \
   Sources/LCATAppCells.m \
   Sources/LCATGameDetailEditor.m \
   Sources/LCATSettingsViewController.m \
+  Sources/LCATPageBeautifier.m \
   Sources/LCATLauncherViewController.m \
   Sources/LCATEntry.m \
   -o "$OUTPUT"
@@ -76,7 +77,6 @@ xcrun otool -L "$OUTPUT"
 python3 scripts/verify_macho.py "$OUTPUT"
 
 cp "$OUTPUT" "$PROJECT_DIR/dist/LCAnimeTheme.dylib"
-cp "$OUTPUT" "$PROJECT_DIR/dist/LCAnimeTheme_v${VERSION}.dylib"
 
 echo "=== Packaging KanameRana_Default.lctheme ==="
 python3 scripts/pack_default_theme.py "$PROJECT_DIR/assets/KanameRana_Default" "$PROJECT_DIR/dist/KanameRana_Default.lctheme"
@@ -85,5 +85,5 @@ echo "=== Validating KanameRana_Default.lctheme via native ZIP verifier ==="
 "$PROJECT_DIR/build/lcat_host_tests" "$PROJECT_DIR/dist/KanameRana_Default.lctheme"
 
 echo "=== Checksums ==="
-(cd "$PROJECT_DIR/dist" && shasum -a 256 LCAnimeTheme.dylib "LCAnimeTheme_v${VERSION}.dylib" KanameRana_Default.lctheme | tee SHA256SUMS.txt)
+(cd "$PROJECT_DIR/dist" && shasum -a 256 LCAnimeTheme.dylib KanameRana_Default.lctheme | tee SHA256SUMS.txt)
 echo "BUILD VERIFIED SUCCESSFULLY -> dist/LCAnimeTheme.dylib & dist/KanameRana_Default.lctheme"

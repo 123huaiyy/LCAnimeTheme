@@ -141,6 +141,7 @@ typedef NS_ENUM(NSInteger, LCATColorTarget) {
     [super viewDidLoad];
     self.title = @"主题美化";
     self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemDone target:self action:@selector(dismissSelf)];
+    self.view.tintColor = [LCATSettingsStore.shared resolvedPrimaryColor];
 
     self.previewHeader = [[LCATLivePreviewHeader alloc] initWithFrame:CGRectMake(0, 0, self.view.bounds.size.width, 122)];
     self.tableView.tableHeaderView = self.previewHeader;
@@ -153,6 +154,7 @@ typedef NS_ENUM(NSInteger, LCATColorTarget) {
 }
 
 - (void)onSettingsChanged {
+    self.view.tintColor = [LCATSettingsStore.shared resolvedPrimaryColor];
     [self.previewHeader refreshPreview];
 }
 
@@ -190,7 +192,7 @@ typedef NS_ENUM(NSInteger, LCATColorTarget) {
         case 0: return 5;  // Preset selector / Primary color / Text color / Card border color / Rana decor toggle
         case 1: return 11; // Portrait bg / Landscape bg / Blur / Brightness / Opacity / Scale / OffsetX / OffsetY / Crop / Parallax / Clear bg
         case 2: return 13; // Layout / Columns / IconSize / Spacing / CornerRadius / IconBorder / IconGlow / CardOpacity / ShowNames / FontFamily / FontSize / ShowJIT / PerGameAutoTheme
-        case 3: return 8;  // LiquidGlass / Native iOS26 Glass / Intensity / NavStyle / ButtonStyle / PopupStyle / GlobalBars / AutoLandscapeConsole
+        case 3: return 9;  // LiquidGlass / Native iOS26 Glass / Intensity / NavStyle / ButtonStyle / PopupStyle / GlobalBars / BeautifyOtherPages / AutoLandscapeConsole
         case 4: return 12; // ParticlesToggle / ParticleType / Density / Speed / AnimMaster / AnimSpeed / CardScale / IconBounce / Crossfade / LaunchFlash / MenuGlass+ButtonGlow / HapticStrength
         case 5: return 11; // MascotToggle / ImportPNG / X / Y / Scale / Opacity / LayerAbove / DragEdit / Breathing / Voices+Dialogues / LocalLive2D
         case 6: return 7;  // BGMToggle / ImportAudio / Volume / SingleLoop / Shuffle / Fade / Next+Clear
@@ -347,6 +349,7 @@ typedef NS_ENUM(NSInteger, LCATColorTarget) {
             return [self valueCellTitle:@"弹窗样式" detail:st[(NSUInteger)MIN(3, MAX(0, s.popupStyle))] colorDot:nil];
         }
         if (row == 6) return [self switchCellTitle:@"全局导航栏与底部标签栏透明美化" value:s.applyGlobalBarTheming tag:109 action:@selector(switchChanged:)];
+        if (row == 7) return [self switchCellTitle:@"美化其他页面（源 / 模块 / 设置）" value:s.beautifyOtherPages tag:128 action:@selector(switchChanged:)];
         return [self switchCellTitle:@"横屏自动切换游戏主机模式" value:s.autoLandscapeConsoleMode tag:110 action:@selector(switchChanged:)];
     }
     if (sec == 4) {
@@ -443,6 +446,7 @@ typedef NS_ENUM(NSInteger, LCATColorTarget) {
         case 125: s.bgmFadeEnabled = on; break;
         case 126: s.lowPowerMode = on; break;
         case 127: s.ultraMinimalMode = on; break;
+        case 128: s.beautifyOtherPages = on; break;
         default: break;
     }
     [s saveAndNotify];

@@ -430,13 +430,14 @@ void LCATStyleButton(UIButton *button, LCATButtonStyle style, UIColor *primary, 
     CGFloat h = self.bounds.size.height;
     if (w < 40 || h < 40) return;
 
-    UIEdgeInsets safe = self.safeAreaInsets;
-    CGFloat topY = MAX(14.0, safe.top + 6.0);
-    CGFloat botY = h - MAX(14.0, safe.bottom + 8.0);
+    UIEdgeInsets safe = self.window ? self.window.safeAreaInsets : self.safeAreaInsets;
+    // Stay strictly clear of Dynamic Island / status bar clock & battery AND native toolbar pills
+    CGFloat topY = MAX(58.0, safe.top + 48.0);
+    CGFloat botY = h - MAX(20.0, safe.bottom + 14.0);
 
-    // Subtle Genshin-style fine corner brackets & horizontal diamond ticks
+    // Subtle Genshin-style fine corner brackets & delicate emblems
     UIBezierPath *p = [UIBezierPath bezierPath];
-    CGFloat m = 12.0, arm = 18.0;
+    CGFloat m = 10.0, arm = 15.0;
     // Top-left L
     [p moveToPoint:CGPointMake(m, topY + arm)];
     [p addLineToPoint:CGPointMake(m, topY)];
@@ -456,10 +457,10 @@ void LCATStyleButton(UIButton *button, LCATButtonStyle style, UIColor *primary, 
     self.hairlineLayer.path = p.CGPath;
     self.hairlineLayer.frame = self.bounds;
 
-    CGFloat badgeSz = self.currentRanaMode ? 24.0 : 18.0;
-    self.topLeftEmblem.frame = CGRectMake(m + 4, topY + 4, badgeSz, badgeSz);
-    self.topRightEmblem.frame = CGRectMake(w - m - badgeSz - 4, topY + 4, badgeSz, badgeSz);
-    self.bottomCornerEmblem.frame = CGRectMake(m + 6, botY - badgeSz - 6, badgeSz, badgeSz);
+    CGFloat badgeSz = self.currentRanaMode ? 20.0 : 16.0;
+    self.topLeftEmblem.frame = CGRectMake(m + 4, topY + 3, badgeSz, badgeSz);
+    self.topRightEmblem.frame = CGRectMake(w - m - badgeSz - 4, topY + 3, badgeSz, badgeSz);
+    self.bottomCornerEmblem.frame = CGRectMake(m + 5, botY - badgeSz - 5, badgeSz, badgeSz);
 }
 
 @end
