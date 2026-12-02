@@ -322,12 +322,11 @@
     self.customCategories = @[@"大型游戏", @"模拟器", @"工具"];
     self.selectedCategoryKey = @"__all__";
     self.showCategoryBar = YES;
-    self.showStatusPill = YES;
+    self.showStatusPill = NO;
     self.autoGameAccentColor = YES;
     self.openDetailOnTap = NO;
     self.gameControllerEnabled = YES;
     self.showMiniBGMController = YES;
-    self.desktopDockEnabled = YES;
 }
 
 - (NSString *)settingsFilePath {
@@ -446,12 +445,12 @@ static CGFloat LCATOptFloat(NSDictionary *d, NSString *k, CGFloat def, CGFloat l
     if ([d[@"customCategories"] isKindOfClass:NSArray.class]) self.customCategories = d[@"customCategories"];
     self.selectedCategoryKey = LCATOptStr(d, @"selectedCategoryKey", @"__all__");
     self.showCategoryBar = LCATOptBool(d, @"showCategoryBar", self.showCategoryBar);
-    self.showStatusPill = LCATOptBool(d, @"showStatusPill", self.showStatusPill);
+    NSInteger cfgRev = LCATOptInt(d, @"configRevision", 1, 1, 100);
+    self.showStatusPill = (cfgRev >= 2) ? LCATOptBool(d, @"showStatusPill", NO) : NO;
     self.autoGameAccentColor = LCATOptBool(d, @"autoGameAccentColor", self.autoGameAccentColor);
     self.openDetailOnTap = LCATOptBool(d, @"openDetailOnTap", self.openDetailOnTap);
     self.gameControllerEnabled = LCATOptBool(d, @"gameControllerEnabled", self.gameControllerEnabled);
     self.showMiniBGMController = LCATOptBool(d, @"showMiniBGMController", self.showMiniBGMController);
-    self.desktopDockEnabled = LCATOptBool(d, @"desktopDockEnabled", self.desktopDockEnabled);
 }
 
 - (NSDictionary *)serializedDictionary {
@@ -545,9 +544,9 @@ static CGFloat LCATOptFloat(NSDictionary *d, NSString *k, CGFloat def, CGFloat l
     d[@"showStatusPill"] = @(self.showStatusPill);
     d[@"autoGameAccentColor"] = @(self.autoGameAccentColor);
     d[@"openDetailOnTap"] = @(self.openDetailOnTap);
+    d[@"configRevision"] = @2;
     d[@"gameControllerEnabled"] = @(self.gameControllerEnabled);
     d[@"showMiniBGMController"] = @(self.showMiniBGMController);
-    d[@"desktopDockEnabled"] = @(self.desktopDockEnabled);
     return d;
 }
 

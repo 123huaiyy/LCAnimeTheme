@@ -61,11 +61,10 @@ static void LCATCollectNativeSearchFields(UIView *view, UIView *skip, NSMutableA
 @property (nonatomic, strong) UIScrollView *categoryScrollView;
 @property (nonatomic, strong) UIStackView *categoryStack;
 
-// Status & Gamepad HUD Pill + Floating Mini BGM Pill + iOS Desktop Floating Dock
+// Status & Gamepad HUD Pill + Floating Mini BGM Pill
 @property (nonatomic, strong) LCATGlassView *statusPillGlass;
 @property (nonatomic, strong) UILabel *statusPillLabel;
 @property (nonatomic, strong) LCATMiniBGMPillView *miniBGMPill;
-@property (nonatomic, strong) LCATDesktopDockView *desktopDockView;
 @property (nonatomic, strong) LCATGameControllerNavigator *gamepadNavigator;
 
 @property (nonatomic, strong) UICollectionView *collectionView;
@@ -86,7 +85,6 @@ static void LCATCollectNativeSearchFields(UIView *view, UIView *skip, NSMutableA
 // Data & Caches
 @property (nonatomic, copy) NSArray<LCATAppEntry *> *entries;
 @property (nonatomic, copy) NSArray<LCATAppEntry *> *filtered;
-@property (nonatomic, copy) NSArray<LCATAppEntry *> *dockEntries;
 @property (nonatomic, strong) LCATScanStats *lastStats;
 @property (nonatomic, strong) NSCache<NSString *, UIImage *> *customAssetCache;
 @property (nonatomic, strong) NSMutableSet<NSString *> *pendingAssetLoads;
@@ -110,7 +108,6 @@ static void LCATCollectNativeSearchFields(UIView *view, UIView *skip, NSMutableA
 
     self.entries = @[];
     self.filtered = @[];
-    self.dockEntries = @[];
     self.focusedIndex = 0;
     self.lastEffectiveLayout = -1;
     self.customAssetCache = [NSCache new];
@@ -280,7 +277,7 @@ static void LCATCollectNativeSearchFields(UIView *view, UIView *skip, NSMutableA
     [self.footerLabel addGestureRecognizer:tripleTap];
     [self.launcherPanel addSubview:self.footerLabel];
 
-    // Compact Status & Gamepad Pill (triple-tap also unlocks hidden apps in Desktop Dock mode)
+    // Compact Status & Gamepad Pill
     self.statusPillGlass = [[LCATGlassView alloc] initWithCornerRadius:12.0];
     self.statusPillGlass.userInteractionEnabled = YES;
     UITapGestureRecognizer *pillTripleTap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(handleFooterTripleTap:)];
@@ -291,22 +288,6 @@ static void LCATCollectNativeSearchFields(UIView *view, UIView *skip, NSMutableA
     self.statusPillLabel.textAlignment = NSTextAlignmentCenter;
     self.statusPillLabel.lineBreakMode = NSLineBreakByTruncatingTail;
     [self.statusPillGlass.contentView addSubview:self.statusPillLabel];
-
-    // Authentic iOS 26 Liquid Glass Home Screen Floating Dock (Desktop Grid mode)
-    self.desktopDockView = [LCATDesktopDockView new];
-    self.desktopDockView.hidden = YES;
-    __weak typeof(self) weakDockSelf = self;
-    self.desktopDockView.onTapEntry = ^(LCATAppEntry *entry) {
-        if ([LCATSettingsStore shared].openDetailOnTap) {
-            [weakDockSelf openGameDetailSheetForEntry:entry];
-        } else {
-            [weakDockSelf launchEntryWithOptionalFlash:entry containerUUID:nil forceJIT:nil];
-        }
-    };
-    self.desktopDockView.menuProvider = ^UIMenu * _Nullable(LCATAppEntry *entry) {
-        return [weakDockSelf buildContextMenuForEntry:entry inDock:YES];
-    };
-    [self.launcherPanel addSubview:self.desktopDockView];
 
     // Floating Mini BGM Pill Controller
     self.miniBGMPill = [LCATMiniBGMPillView new];
@@ -462,29 +443,15 @@ static void LCATCollectNativeSearchFields(UIView *view, UIView *skip, NSMutableA
         contentTop = CGRectGetMaxY(self.categoryScrollView.frame) + 6.0;
     }
 
-    BOOL showDesktopDock = (effLayout == LCATLayoutModeDesktopGrid &&
-                            s.desktopDockEnabled &&
-                            self.dockEntries.count > 0 &&
-                            s.layoutMode != LCATLayoutModeNativeList);
-    self.desktopDockView.hidden = !showDesktopDock;
-
     CGFloat bottomSafe = safe.bottom + 8.0;
     CGFloat bottomCursorY = h - bottomSafe;
 
-    if (showDesktopDock) {
-        CGFloat dockH = 78.0;
-        CGFloat dockW = MIN(420.0, w - 24.0);
-        self.desktopDockView.frame = CGRectMake((w - dockW) * 0.5, MAX(contentTop, bottomCursorY - dockH), dockW, dockH);
-        bottomCursorY = CGRectGetMinY(self.desktopDockView.frame) - 6.0;
-        self.footerLabel.hidden = YES;
-    } else {
-        CGFloat footerH = 20.0;
-        self.footerLabel.hidden = NO;
-        self.footerLabel.frame = CGRectMake(12, MAX(0, bottomCursorY - footerH), w - 24, footerH);
-        bottomCursorY = CGRectGetMinY(self.footerLabel.frame) - 4.0;
-    }
+    CGFloat footerH = 20.0;
+    self.footerLabel.hidden = NO;
+    self.footerLabel.frame = CGRectMake(12, MAX(0, bottomCursorY - footerH), w - 24, footerH);
+    bottomCursorY = CGRectGetMinY(self.footerLabel.frame) - 4.0;
 
-    BOOL showStatus = (s.showStatusPill || self.gamepadNavigator.hasConnectedController || showDesktopDock) && s.layoutMode != LCATLayoutModeNativeList;
+    BOOL showStatus = (s.showStatusPill || self.gamepadNavigator.hasConnectedController) && s.layoutMode != LCATLayoutModeNativeList;
     self.statusPillGlass.hidden = !showStatus;
     if (showStatus) {
         CGSize pillSz = [self.statusPillLabel sizeThatFits:CGSizeMake(w - 40, 22)];
@@ -617,7 +584,6 @@ static void LCATCollectNativeSearchFields(UIView *view, UIView *skip, NSMutableA
         [self.launcherPanel bringSubviewToFront:self.categoryScrollView];
         [self.launcherPanel bringSubviewToFront:self.consoleActionDock];
         [self.launcherPanel bringSubviewToFront:self.statusPillGlass];
-        [self.launcherPanel bringSubviewToFront:self.desktopDockView];
         [self.launcherPanel bringSubviewToFront:self.miniBGMPill];
     } else {
         [self.launcherPanel insertSubview:self.mascotView aboveSubview:self.backgroundEngine];
@@ -666,7 +632,6 @@ static void LCATCollectNativeSearchFields(UIView *view, UIView *skip, NSMutableA
     [self refreshStatusPillText];
     [self.miniBGMPill refreshAppearanceAndState];
     [self rebuildCategoryPills];
-    [self refreshDesktopDockView];
 
     if (!native && s.gameControllerEnabled) {
         [self.gamepadNavigator startListening];
@@ -808,65 +773,14 @@ static void LCATCollectNativeSearchFields(UIView *view, UIView *skip, NSMutableA
         return [na localizedStandardCompare:nb];
     }];
 
-    BOOL useDock = (s.desktopDockEnabled &&
-                    [self effectiveLayoutMode] == LCATLayoutModeDesktopGrid &&
-                    q.length == 0 &&
-                    [catKey isEqualToString:@"__all__"] &&
-                    list.count >= 2);
-    NSMutableArray<LCATAppEntry *> *dockList = [NSMutableArray array];
-    NSMutableArray<LCATAppEntry *> *gridList = [NSMutableArray array];
-    if (useDock) {
-        // Prefer explicitly pinned apps for the iOS Dock (up to 4)
-        for (LCATAppEntry *e in list) {
-            LCATGameCustomConfig *c = [s gameConfigForStorageKey:e.storageKey];
-            if (c.isPinned && dockList.count < 4) [dockList addObject:e];
-        }
-        // If nothing is pinned yet and library has 5+ apps, showcase the top 4 apps in the Dock cleanly
-        if (dockList.count == 0 && list.count >= 5) {
-            for (NSUInteger i = 0; i < 4; i++) [dockList addObject:list[i]];
-        }
-        NSSet<NSString *> *dockKeys = [NSSet setWithArray:[dockList valueForKey:@"storageKey"]];
-        for (LCATAppEntry *e in list) {
-            if (![dockKeys containsObject:e.storageKey]) [gridList addObject:e];
-        }
-    } else {
-        [gridList addObjectsFromArray:list];
-    }
-
-    self.dockEntries = dockList;
-    self.filtered = gridList;
-    NSUInteger totalVisible = self.filtered.count + self.dockEntries.count;
-    self.emptyLabel.hidden = totalVisible > 0;
-    self.footerLabel.text = [LCATHostBridge localizedAppCounterForCount:totalVisible];
+    self.filtered = list;
+    self.emptyLabel.hidden = self.filtered.count > 0;
+    self.footerLabel.text = [LCATHostBridge localizedAppCounterForCount:self.filtered.count];
     if (self.focusedIndex >= (NSInteger)self.filtered.count) self.focusedIndex = MAX(0, (NSInteger)self.filtered.count - 1);
-    [self refreshDesktopDockView];
     [self refreshStatusPillText];
     [self.collectionView reloadData];
     [self updateConsoleDockForFocusedIndex];
     [self.view setNeedsLayout];
-}
-
-- (void)refreshDesktopDockView {
-    LCATSettingsStore *s = [LCATSettingsStore shared];
-    if (self.dockEntries.count == 0) return;
-    __weak typeof(self) weakSelf = self;
-    [self.desktopDockView configureWithEntries:self.dockEntries iconProvider:^UIImage * _Nullable(LCATAppEntry *entry) {
-        LCATGameCustomConfig *cfg = [s gameConfigForStorageKey:entry.storageKey];
-        NSString *customIconPath = [cfg fullPathForRelativeFile:cfg.customIconFile];
-        if (customIconPath) {
-            UIImage *cached = [weakSelf.customAssetCache objectForKey:customIconPath];
-            if (cached) return cached;
-            [weakSelf loadCustomImageAtPath:customIconPath maxPx:320.0 forStorageKey:entry.storageKey isCover:NO];
-        }
-        UIImage *fast = [LCATHostBridge fastBundleIconForEntry:entry];
-        NSString *expectedKey = entry.storageKey;
-        [LCATHostBridge loadNativeIconForEntry:entry darkMode:[s activePreset].isDark completion:^(UIImage * _Nullable nativeImg) {
-            if (nativeImg && !customIconPath) {
-                [weakSelf.desktopDockView updateIconImage:nativeImg forStorageKey:expectedKey];
-            }
-        }];
-        return fast;
-    } settings:s jiggleEditing:self.jiggleEditMode];
 }
 
 - (void)searchBar:(UISearchBar *)searchBar textDidChange:(NSString *)searchText { [self filterApps]; }
@@ -941,7 +855,6 @@ static void LCATCollectNativeSearchFields(UIView *view, UIView *skip, NSMutableA
                     if (!customIconPath) [(LCATBaseAppCell *)vis updateIconImage:nativeImg];
                 }
             }
-            if (!customIconPath) [self.desktopDockView updateIconImage:nativeImg forStorageKey:expectedKey];
         }];
     }
 
@@ -982,7 +895,6 @@ static void LCATCollectNativeSearchFields(UIView *view, UIView *skip, NSMutableA
                 else [(LCATBaseAppCell *)vis updateIconImage:img];
             }
         }
-        if (!isCover) [strongSelf.desktopDockView updateIconImage:img forStorageKey:storageKey];
     });
 }
 
@@ -1456,14 +1368,6 @@ static void LCATCollectNativeSearchFields(UIView *view, UIView *skip, NSMutableA
     if (self.gamepadNavigator.hasConnectedController) {
         NSString *padName = self.gamepadNavigator.activeControllerName ?: @"手柄";
         self.statusPillLabel.text = [NSString stringWithFormat:@"🎮 %@ · A启动 X详情 Y布局 L1/R1分类", padName];
-    } else if (self.dockEntries.count > 0 && [self effectiveLayoutMode] == LCATLayoutModeDesktopGrid) {
-        NSUInteger total = self.filtered.count + self.dockEntries.count;
-        NSString *counter = [LCATHostBridge localizedAppCounterForCount:total];
-        if ([LCATSettingsStore shared].showStatusPill) {
-            self.statusPillLabel.text = [NSString stringWithFormat:@"%@ · %@", counter, [LCATHostBridge compactStatusSummaryString]];
-        } else {
-            self.statusPillLabel.text = counter;
-        }
     } else {
         self.statusPillLabel.text = [LCATHostBridge compactStatusSummaryString];
     }
@@ -1575,7 +1479,6 @@ static void LCATCollectNativeSearchFields(UIView *view, UIView *skip, NSMutableA
     LCATHapticImpact(UIImpactFeedbackStyleMedium, 0.72);
     self.jiggleEditMode = YES;
     [self updateHeaderEditingButtonsVisibility];
-    [self.desktopDockView setJiggleEditing:YES];
     for (UICollectionViewCell *c in self.collectionView.visibleCells) {
         NSIndexPath *ip = [self.collectionView indexPathForCell:c];
         if ([c isKindOfClass:LCATBaseAppCell.class] && ip && ip.item < (NSInteger)self.filtered.count) {
@@ -1597,7 +1500,6 @@ static void LCATCollectNativeSearchFields(UIView *view, UIView *skip, NSMutableA
     LCATHapticSelection();
     self.jiggleEditMode = NO;
     [self updateHeaderEditingButtonsVisibility];
-    [self.desktopDockView setJiggleEditing:NO];
     for (UICollectionViewCell *c in self.collectionView.visibleCells) {
         if ([c isKindOfClass:LCATBaseAppCell.class]) {
             [(LCATBaseAppCell *)c setJiggleEditing:NO phase:0 showDeleteBadge:NO onDeleteTapped:nil];
@@ -1723,9 +1625,7 @@ static void LCATCollectNativeSearchFields(UIView *view, UIView *skip, NSMutableA
         }]];
     }
 
-    NSString *pinTitle = cfg.isPinned
-        ? (inDock ? @"从 Dock 取消固定" : @"取消置顶")
-        : ([self effectiveLayoutMode] == LCATLayoutModeDesktopGrid ? @"固定到底部 Dock / 置顶" : @"置顶常玩");
+    NSString *pinTitle = cfg.isPinned ? @"取消置顶" : @"置顶常玩";
     [orgItems addObject:[UIAction actionWithTitle:pinTitle
                                             image:[UIImage systemImageNamed:cfg.isPinned ? @"pin.slash" : @"pin"]
                                        identifier:nil
@@ -1951,15 +1851,13 @@ static void LCATCollectNativeSearchFields(UIView *view, UIView *skip, NSMutableA
 }
 
 - (void)persistCurrentAppOrder {
-    NSMutableArray<LCATAppEntry *> *combined = [NSMutableArray arrayWithArray:self.dockEntries];
-    [combined addObjectsFromArray:self.filtered];
-    NSMutableArray<NSString *> *keys = [NSMutableArray arrayWithCapacity:combined.count];
-    for (LCATAppEntry *e in combined) [keys addObject:e.folderName];
+    NSMutableArray<NSString *> *keys = [NSMutableArray arrayWithCapacity:self.filtered.count];
+    for (LCATAppEntry *e in self.filtered) [keys addObject:e.folderName];
     LCATSettingsStore *s = [LCATSettingsStore shared];
     s.sortMode = LCATSortModeCustom;
     s.appSortOrder = keys;
     [s saveAndNotify];
-    [LCATHostBridge syncCustomSortOrderToLiveContainerIfEnabled:combined];
+    [LCATHostBridge syncCustomSortOrderToLiveContainerIfEnabled:self.filtered];
 }
 
 - (void)assignCategoryForEntry:(LCATAppEntry *)entry {
