@@ -15,7 +15,6 @@ static const NSInteger kLCATSecondaryBackdropTag = 0x4C434154;
 @interface LCATBeautifyState : NSObject
 @property (nonatomic) NSUInteger appliedRevision;
 @property (nonatomic) BOOL appliedEnabled;
-@property (nonatomic) BOOL foundScrollContainer;
 @property (nonatomic) NSUInteger mountRetries;
 @end
 @implementation LCATBeautifyState
@@ -60,12 +59,12 @@ static const NSInteger kLCATSecondaryBackdropTag = 0x4C434154;
 
         _cornerEmblemLeft = [UIImageView new];
         _cornerEmblemLeft.contentMode = UIViewContentModeScaleAspectFit;
-        _cornerEmblemLeft.alpha = 0.36;
+        _cornerEmblemLeft.alpha = 0.34;
         [self addSubview:_cornerEmblemLeft];
 
         _cornerEmblemRight = [UIImageView new];
         _cornerEmblemRight.contentMode = UIViewContentModeScaleAspectFit;
-        _cornerEmblemRight.alpha = 0.36;
+        _cornerEmblemRight.alpha = 0.34;
         [self addSubview:_cornerEmblemRight];
     }
     return self;
@@ -94,22 +93,20 @@ static const NSInteger kLCATSecondaryBackdropTag = 0x4C434154;
 
     self.gradLayer.colors = @[(id)p.canvasTopColor.CGColor, (id)p.canvasBottomColor.CGColor];
     self.wallpaperView.image = wallpaper;
-    self.wallpaperView.alpha = wallpaper ? (p.isDark ? MIN(0.55, MAX(0.24, s.backgroundOpacity * 0.50))
-                                                     : MIN(0.58, MAX(0.26, s.backgroundOpacity * 0.54))) : 0.0;
+    self.wallpaperView.alpha = wallpaper ? (p.isDark ? MIN(0.52, MAX(0.24, s.backgroundOpacity * 0.48))
+                                                     : MIN(0.56, MAX(0.26, s.backgroundOpacity * 0.52))) : 0.0;
 
-    // Only recreate UIBlurEffect when dark/light actually changes (never thrash blur layer!)
     if (!self.blurInitialized || self.lastBlurWasDark != p.isDark) {
         self.blurInitialized = YES;
         self.lastBlurWasDark = p.isDark;
         UIBlurEffectStyle style = p.isDark ? UIBlurEffectStyleSystemUltraThinMaterialDark : UIBlurEffectStyleSystemUltraThinMaterialLight;
         self.frostBlurView.effect = [UIBlurEffect effectWithStyle:style];
     }
-    self.frostBlurView.alpha = (s.ultraMinimalMode || !wallpaper) ? 0.0 : MIN(0.75, MAX(0.25, s.backgroundBlur * 0.72));
+    self.frostBlurView.alpha = (s.ultraMinimalMode || !wallpaper) ? 0.0 : MIN(0.70, MAX(0.22, s.backgroundBlur * 0.68));
+    self.tintVeil.backgroundColor = [p.canvasTopColor colorWithAlphaComponent:wallpaper ? (p.isDark ? 0.34 : 0.20) : 0.06];
 
-    // Gentle theme-tinted veil (not bleached white) so native grouped cards & text pop cleanly
-    self.tintVeil.backgroundColor = [p.canvasTopColor colorWithAlphaComponent:wallpaper ? (p.isDark ? 0.36 : 0.22) : 0.08];
-
-    if (s.ranaDecorationsEnabled && !s.ultraMinimalMode) {
+    // Only draw extra corner emblems when there is no wallpaper (avoids doubling baked icons on Rāna wallpaper)
+    if (!wallpaper && s.ranaDecorationsEnabled && !s.ultraMinimalMode) {
         self.cornerEmblemLeft.image = LCATRanaMatchaIcon();
         self.cornerEmblemRight.image = LCATRanaPawIcon();
         self.cornerEmblemLeft.hidden = NO;
@@ -196,41 +193,21 @@ static const NSInteger kLCATSecondaryBackdropTag = 0x4C434154;
     return !self.suspended && s.beautifyOtherPages && s.layoutMode != LCATLayoutModeNativeList;
 }
 
-// ONLY clear outer SwiftUI List scroll container backgrounds (identical to .scrollContentBackground(.hidden)).
-// NEVER mutate individual UICollectionViewCell / UITableViewCell / header / footer views — that fights iOS 26
-// SwiftUI cell reuse and causes disappearing text & blocky headers during scroll!
-static BOOL LCATUpdateSwiftUIScrollContainers(UIView *view, BOOL enable, NSUInteger depth) {
-    if (!view || view.tag == kLCATSecondaryBackdropTag || depth > 4) return NO;
-    if ([view isKindOfClass:UICollectionViewCell.class] ||
-        [view isKindOfClass:UITableViewCell.class] ||
-        [view isKindOfClass:UICollectionReusableView.class] ||
-        [view isKindOfClass:UITableViewHeaderFooterView.class] ||
-        [view isKindOfClass:UINavigationBar.class] ||
-        [view isKindOfClass:UITabBar.class]) {
-        return NO;
+// Locates the primary SwiftUI List / Form scroll container (UICollectionView on iOS 16+, UITableView on iOS 15).
+// Stops immediately at the scroll container — NEVER inspects or mutates cells, headers, or footers.
+static UIScrollView * _Nullable LCATFindPrimaryListScrollView(UIView *view, NSUInteger depth) {
+    if (!view || view.tag == kLCATSecondaryBackdropTag || depth > 4) return nil;
+    if ([view isKindOfClass:UICollectionView.class] || [view isKindOfClass:UITableView.class]) {
+        return (UIScrollView *)view;
     }
-
-    BOOL found = NO;
-    if ([view isKindOfClass:UICollectionView.class]) {
-        UICollectionView *cv = (UICollectionView *)view;
-        cv.backgroundColor = enable ? UIColor.clearColor : nil;
-        if (enable && cv.backgroundView != nil) cv.backgroundView = nil;
-        // Stop recursion immediately — NEVER touch cells or reusable headers/footers inside!
-        return YES;
+    if ([view isKindOfClass:UINavigationBar.class] || [view isKindOfClass:UITabBar.class]) {
+        return nil;
     }
-    if ([view isKindOfClass:UITableView.class]) {
-        UITableView *tv = (UITableView *)view;
-        tv.backgroundColor = enable ? UIColor.clearColor : nil;
-        if (enable && tv.backgroundView != nil) tv.backgroundView = nil;
-        return YES;
-    }
-
     for (UIView *sub in view.subviews) {
-        if (LCATUpdateSwiftUIScrollContainers(sub, enable, depth + 1)) {
-            found = YES;
-        }
+        UIScrollView *found = LCATFindPrimaryListScrollView(sub, depth + 1);
+        if (found) return found;
     }
-    return found;
+    return nil;
 }
 
 - (void)applyThemeToNavigationController:(UINavigationController *)nav enable:(BOOL)enable {
@@ -244,9 +221,11 @@ static BOOL LCATUpdateSwiftUIScrollContainers(UIView *view, BOOL enable, NSUInte
     LCATThemePreset *p = [s activePreset];
     if (enable && s.applyGlobalBarTheming) {
         nav.navigationBar.tintColor = [s resolvedPrimaryColor];
-        nav.overrideUserInterfaceStyle = p.isDark ? UIUserInterfaceStyleDark : UIUserInterfaceStyleLight;
-        // On iOS 26/27 (native Liquid Glass), DO NOT clobber standardAppearance/scrollEdgeAppearance
-        // with legacy UIBlurEffect — native Liquid Glass navigation bars & large titles stay razor-sharp!
+        UIUserInterfaceStyle desired = p.isDark ? UIUserInterfaceStyleDark : UIUserInterfaceStyleLight;
+        if (nav.overrideUserInterfaceStyle != desired) {
+            nav.overrideUserInterfaceStyle = desired;
+        }
+        // On iOS 26/27, preserve native Liquid Glass navigation bars & large titles completely!
         if (!LCATIsNativeLiquidGlassAvailable()) {
             UINavigationBarAppearance *std = [UINavigationBarAppearance new];
             [std configureWithTransparentBackground];
@@ -265,7 +244,9 @@ static BOOL LCATUpdateSwiftUIScrollContainers(UIView *view, BOOL enable, NSUInte
         }
     } else if (!enable) {
         nav.navigationBar.tintColor = nil;
-        nav.overrideUserInterfaceStyle = UIUserInterfaceStyleUnspecified;
+        if (nav.overrideUserInterfaceStyle != UIUserInterfaceStyleUnspecified) {
+            nav.overrideUserInterfaceStyle = UIUserInterfaceStyleUnspecified;
+        }
         if (!LCATIsNativeLiquidGlassAvailable()) {
             UINavigationBarAppearance *def = [UINavigationBarAppearance new];
             [def configureWithDefaultBackground];
@@ -286,7 +267,6 @@ static BOOL LCATUpdateSwiftUIScrollContainers(UIView *view, BOOL enable, NSUInte
     LCATThemePreset *p = [s activePreset];
     if (enable && s.applyGlobalBarTheming) {
         tbc.tabBar.tintColor = [s resolvedPrimaryColor];
-        // On iOS 26/27, preserve native floating Liquid Glass tab bar without legacy UIBlurEffect artifacts!
         if (!LCATIsNativeLiquidGlassAvailable()) {
             UITabBarAppearance *ap = [UITabBarAppearance new];
             [ap configureWithTransparentBackground];
@@ -306,8 +286,14 @@ static BOOL LCATUpdateSwiftUIScrollContainers(UIView *view, BOOL enable, NSUInte
     }
 }
 
-- (void)applyOrRestoreOnController:(UIViewController *)vc enable:(BOOL)enable force:(BOOL)force {
+// Mounts backdrop STRICTLY via UICollectionView.backgroundView / UITableView.backgroundView.
+// NEVER inserts subviews into SwiftUI's _UIHostingView or window.rootViewController — makes it
+// architecturally impossible to ever cover page content, navigation bars, or the tab bar!
+- (void)applyOrRestoreOnLeafController:(UIViewController *)vc enable:(BOOL)enable force:(BOOL)force {
     if (!vc || !vc.isViewLoaded || !vc.view) return;
+    // Safety guard: NEVER touch container VCs (e.g. root UIHostingController<LCTabView>!)
+    if (vc.childViewControllers.count > 0) return;
+
     NSString *clsName = NSStringFromClass(vc.class);
     if ([clsName hasPrefix:@"LCAT"] || [clsName hasPrefix:@"UIAlert"] || [clsName hasPrefix:@"PHPicker"] || [clsName hasPrefix:@"UIDocument"]) {
         return;
@@ -320,60 +306,87 @@ static BOOL LCATUpdateSwiftUIScrollContainers(UIView *view, BOOL enable, NSUInte
         objc_setAssociatedObject(vc, kLCATBeautifyStateKey, state, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
 
-    LCATSecondaryBackdropView *bg = objc_getAssociatedObject(vc, kLCATSecondaryBackdropKey);
+    UIScrollView *listScroll = LCATFindPrimaryListScrollView(vc.view, 0);
+    UIView *currentBgView = nil;
+    if ([listScroll isKindOfClass:UICollectionView.class]) {
+        currentBgView = ((UICollectionView *)listScroll).backgroundView;
+    } else if ([listScroll isKindOfClass:UITableView.class]) {
+        currentBgView = ((UITableView *)listScroll).backgroundView;
+    }
 
-    // Fast no-op path during the 0.12s discovery tick so scrolling is 100% untouched & 120fps!
+    // Zero-cost no-op during 0.12s discovery ticks while scrolling or idle
     if (!force && state.appliedRevision == self.styleRevision && state.appliedEnabled == enable) {
         if (!enable) return;
-        if (bg && bg.superview == vc.view && (state.foundScrollContainer || state.mountRetries >= 4)) {
-            return;
-        }
+        if (listScroll && currentBgView.tag == kLCATSecondaryBackdropTag) return;
+        if (!listScroll && state.mountRetries >= 5) return;
     }
 
     LCATSettingsStore *s = [LCATSettingsStore shared];
     LCATThemePreset *p = [s activePreset];
+    LCATSecondaryBackdropView *bg = objc_getAssociatedObject(vc, kLCATSecondaryBackdropKey);
 
     if (enable) {
-        if (!bg || bg.superview != vc.view) {
-            [bg removeFromSuperview];
-            bg = [[LCATSecondaryBackdropView alloc] initWithFrame:vc.view.bounds];
-            [vc.view insertSubview:bg atIndex:0];
-            objc_setAssociatedObject(vc, kLCATSecondaryBackdropKey, bg, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        }
-        if (vc.view.subviews.firstObject != bg) {
-            [vc.view sendSubviewToBack:bg];
-        }
-        if (force || state.appliedRevision != self.styleRevision || !state.appliedEnabled) {
-            [bg applyThemeWithCachedImage:self.sharedWallpaperImage];
-        }
-        vc.view.backgroundColor = UIColor.clearColor;
         vc.view.tintColor = [s resolvedPrimaryColor];
-        vc.overrideUserInterfaceStyle = p.isDark ? UIUserInterfaceStyleDark : UIUserInterfaceStyleLight;
+        UIUserInterfaceStyle desired = p.isDark ? UIUserInterfaceStyleDark : UIUserInterfaceStyleLight;
+        if (vc.overrideUserInterfaceStyle != desired) {
+            vc.overrideUserInterfaceStyle = desired;
+        }
 
-        BOOL foundList = LCATUpdateSwiftUIScrollContainers(vc.view, YES, 0);
+        if (listScroll) {
+            if (!bg) {
+                bg = [[LCATSecondaryBackdropView alloc] initWithFrame:listScroll.bounds];
+                objc_setAssociatedObject(vc, kLCATSecondaryBackdropKey, bg, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            }
+            if (force || state.appliedRevision != self.styleRevision || !state.appliedEnabled || currentBgView != bg) {
+                [bg applyThemeWithCachedImage:self.sharedWallpaperImage];
+            }
+            if ([listScroll isKindOfClass:UICollectionView.class]) {
+                UICollectionView *cv = (UICollectionView *)listScroll;
+                if (cv.backgroundView != bg) {
+                    bg.frame = cv.bounds;
+                    cv.backgroundView = bg;
+                }
+                cv.backgroundColor = UIColor.clearColor;
+            } else if ([listScroll isKindOfClass:UITableView.class]) {
+                UITableView *tv = (UITableView *)listScroll;
+                if (tv.backgroundView != bg) {
+                    bg.frame = tv.bounds;
+                    tv.backgroundView = bg;
+                }
+                tv.backgroundColor = UIColor.clearColor;
+            }
+            state.mountRetries = 5;
+        } else {
+            state.mountRetries++;
+        }
+
         state.appliedRevision = self.styleRevision;
         state.appliedEnabled = YES;
-        state.foundScrollContainer = foundList;
-        state.mountRetries = foundList ? 4 : (state.mountRetries + 1);
         [self.trackedControllers addObject:vc];
     } else {
-        if (bg) {
-            [bg removeFromSuperview];
-            objc_setAssociatedObject(vc, kLCATSecondaryBackdropKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        if ([listScroll isKindOfClass:UICollectionView.class]) {
+            UICollectionView *cv = (UICollectionView *)listScroll;
+            if (cv.backgroundView.tag == kLCATSecondaryBackdropTag) cv.backgroundView = nil;
+            cv.backgroundColor = nil;
+        } else if ([listScroll isKindOfClass:UITableView.class]) {
+            UITableView *tv = (UITableView *)listScroll;
+            if (tv.backgroundView.tag == kLCATSecondaryBackdropTag) tv.backgroundView = nil;
+            tv.backgroundColor = nil;
         }
-        vc.view.backgroundColor = nil;
+        objc_setAssociatedObject(vc, kLCATSecondaryBackdropKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         vc.view.tintColor = nil;
-        vc.overrideUserInterfaceStyle = UIUserInterfaceStyleUnspecified;
-        LCATUpdateSwiftUIScrollContainers(vc.view, NO, 0);
+        if (vc.overrideUserInterfaceStyle != UIUserInterfaceStyleUnspecified) {
+            vc.overrideUserInterfaceStyle = UIUserInterfaceStyleUnspecified;
+        }
         state.appliedRevision = self.styleRevision;
         state.appliedEnabled = NO;
-        state.foundScrollContainer = NO;
         state.mountRetries = 0;
     }
 }
 
 - (void)walkAndStyleController:(UIViewController *)vc skipping:(nullable UIViewController *)skipVC enable:(BOOL)enable {
     if (!vc || vc == skipVC) return;
+
     if ([vc isKindOfClass:UITabBarController.class]) {
         UITabBarController *tbc = (UITabBarController *)vc;
         [self applyThemeToTabBarController:tbc enable:enable];
@@ -382,16 +395,18 @@ static BOOL LCATUpdateSwiftUIScrollContainers(UIView *view, BOOL enable, NSUInte
         }
         return;
     }
+
     if ([vc isKindOfClass:UINavigationController.class]) {
         UINavigationController *nav = (UINavigationController *)vc;
         UIViewController *top = nav.topViewController;
         if (top && top != skipVC) {
             [self applyThemeToNavigationController:nav enable:enable];
-            [self applyOrRestoreOnController:top enable:enable force:NO];
+            [self applyOrRestoreOnLeafController:top enable:enable force:NO];
         }
         return;
     }
-    [self applyOrRestoreOnController:vc enable:enable force:NO];
+
+    // Container VC (e.g. root UIHostingController<LCTabView>): ONLY recurse into children, NEVER style it!
     for (UIViewController *child in vc.childViewControllers) {
         [self walkAndStyleController:child skipping:skipVC enable:enable];
     }
@@ -415,7 +430,7 @@ static BOOL LCATUpdateSwiftUIScrollContainers(UIView *view, BOOL enable, NSUInte
         if (vc.tabBarController) {
             [self applyThemeToTabBarController:vc.tabBarController enable:enable];
         }
-        [self applyOrRestoreOnController:vc enable:enable force:YES];
+        [self applyOrRestoreOnLeafController:vc enable:enable force:YES];
     }
 }
 

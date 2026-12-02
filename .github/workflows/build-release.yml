@@ -54,11 +54,10 @@ jobs:
           LiveContainer 二次元液态玻璃全局美化模块（独立 \`.dylib\`，无需修改 IPA）。
 
           ### 本次修复内容 (${TAG})
-          - **彻底修复「设置 / 源 / 模块」等其他页面排版错乱与拖动时文字消失**：
-            - 重写 \`LCATPageBeautifier\` 为基于修订号的一次性应用机制，不再在 0.12s 轮询期间反复修改列表与外观，保证 120Hz 滚动丝滑稳定
-            - 停止直接改写 SwiftUI \`List\` 的 \`UICollectionViewCell\` 背景，消除分组标题与底部说明文字上的白底方块，彻底解决滚动复用时文字消失问题
-            - 在 iOS 26/27 原生液态玻璃系统上完整保留原生 \`UINavigationBar\`（大标题正常显示）与原生悬浮 \`UITabBar\`（消除顶部白雾与底栏裁切光晕），仅适配主题强调色
-            - 通过官方 \`overrideUserInterfaceStyle\` 自动同步深色/浅色主题文字对比度，柔化次级页面主题渐变与要乐奈壁纸背景
+          - **彻底根治切 Tab 后整屏空白/内容与底栏被遮挡问题**：
+            - LiveContainer 根视图控制器为 \`UIHostingController<LCTabView>\`，此前被误当成次级页面插入了背景层导致切 Tab 时盖住整个 \`UITabBarController\`；现已严格禁止对根容器或任何含子控制器的容器插背景
+            - 次级页面（\`源 / 模块 / 设置\`）背景彻底改为通过 UIKit 官方 \`UICollectionView.backgroundView\` / \`UITableView.backgroundView\` 挂载，绝不向 SwiftUI \`_UIHostingView\` 插入子视图，从底层架构上杜绝遮挡内容、遮挡导航栏/底栏或滚动时文字消失
+            - 保留 iOS 26/27 原生液态玻璃顶栏与悬浮底栏，不再改动列表 Cell 与分组标题背景，确保 120Hz 丝滑滚动与完整大标题显示
           - **同步优化主界面细节**：
             - 窄屏设备顶栏按钮自适应防重叠，看板娘置于顶部时不再遮挡搜索框、分类栏与状态/音乐胶囊
             - 仅在「全部」视图下允许长按拖拽排序，防止分类筛选状态下误改全局顺序
