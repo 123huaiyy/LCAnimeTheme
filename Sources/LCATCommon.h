@@ -2,7 +2,7 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
-#define LCAT_VERSION @"1.2.0"
+#define LCAT_VERSION @"1.2.1"
 #ifndef LCAT_BUILD_COMMIT
 #define LCAT_BUILD_COMMIT @"dev"
 #endif

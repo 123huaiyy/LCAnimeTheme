@@ -8,15 +8,28 @@
 #import <QuartzCore/QuartzCore.h>
 
 static const void *kLCATSecondaryBackdropKey = &kLCATSecondaryBackdropKey;
+static const void *kLCATBeautifyStateKey = &kLCATBeautifyStateKey;
+static const void *kLCATBarStyleRevisionKey = &kLCATBarStyleRevisionKey;
 static const NSInteger kLCATSecondaryBackdropTag = 0x4C434154;
+
+@interface LCATBeautifyState : NSObject
+@property (nonatomic) NSUInteger appliedRevision;
+@property (nonatomic) BOOL appliedEnabled;
+@property (nonatomic) BOOL foundScrollContainer;
+@property (nonatomic) NSUInteger mountRetries;
+@end
+@implementation LCATBeautifyState
+@end
 
 @interface LCATSecondaryBackdropView : UIView
 @property (nonatomic, strong) CAGradientLayer *gradLayer;
 @property (nonatomic, strong) UIImageView *wallpaperView;
 @property (nonatomic, strong) UIVisualEffectView *frostBlurView;
-@property (nonatomic, strong) UIView *readabilityVeil;
+@property (nonatomic, strong) UIView *tintVeil;
 @property (nonatomic, strong) UIImageView *cornerEmblemLeft;
 @property (nonatomic, strong) UIImageView *cornerEmblemRight;
+@property (nonatomic) BOOL lastBlurWasDark;
+@property (nonatomic) BOOL blurInitialized;
 - (void)applyThemeWithCachedImage:(nullable UIImage *)wallpaper;
 @end
 
@@ -30,8 +43,8 @@ static const NSInteger kLCATSecondaryBackdropTag = 0x4C434154;
         self.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
 
         _gradLayer = [CAGradientLayer layer];
-        _gradLayer.startPoint = CGPointMake(0.1, 0.0);
-        _gradLayer.endPoint = CGPointMake(0.9, 1.0);
+        _gradLayer.startPoint = CGPointMake(0.08, 0.0);
+        _gradLayer.endPoint = CGPointMake(0.92, 1.0);
         [self.layer addSublayer:_gradLayer];
 
         _wallpaperView = [UIImageView new];
@@ -39,20 +52,20 @@ static const NSInteger kLCATSecondaryBackdropTag = 0x4C434154;
         _wallpaperView.clipsToBounds = YES;
         [self addSubview:_wallpaperView];
 
-        _frostBlurView = [[UIVisualEffectView alloc] initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemThinMaterial]];
+        _frostBlurView = [[UIVisualEffectView alloc] initWithEffect:nil];
         [self addSubview:_frostBlurView];
 
-        _readabilityVeil = [UIView new];
-        [self addSubview:_readabilityVeil];
+        _tintVeil = [UIView new];
+        [self addSubview:_tintVeil];
 
         _cornerEmblemLeft = [UIImageView new];
         _cornerEmblemLeft.contentMode = UIViewContentModeScaleAspectFit;
-        _cornerEmblemLeft.alpha = 0.42;
+        _cornerEmblemLeft.alpha = 0.36;
         [self addSubview:_cornerEmblemLeft];
 
         _cornerEmblemRight = [UIImageView new];
         _cornerEmblemRight.contentMode = UIViewContentModeScaleAspectFit;
-        _cornerEmblemRight.alpha = 0.42;
+        _cornerEmblemRight.alpha = 0.36;
         [self addSubview:_cornerEmblemRight];
     }
     return self;
@@ -67,12 +80,12 @@ static const NSInteger kLCATSecondaryBackdropTag = 0x4C434154;
     [CATransaction commit];
     self.wallpaperView.frame = b;
     self.frostBlurView.frame = b;
-    self.readabilityVeil.frame = b;
+    self.tintVeil.frame = b;
 
     CGFloat botSafe = self.window ? self.window.safeAreaInsets.bottom : self.safeAreaInsets.bottom;
-    CGFloat bottomY = MAX(80.0, b.size.height - botSafe - 92.0);
-    self.cornerEmblemLeft.frame = CGRectMake(14.0, bottomY, 30.0, 30.0);
-    self.cornerEmblemRight.frame = CGRectMake(MAX(14.0, b.size.width - 44.0), bottomY, 30.0, 30.0);
+    CGFloat bottomY = MAX(80.0, b.size.height - botSafe - 96.0);
+    self.cornerEmblemLeft.frame = CGRectMake(14.0, bottomY, 26.0, 26.0);
+    self.cornerEmblemRight.frame = CGRectMake(MAX(14.0, b.size.width - 40.0), bottomY, 26.0, 26.0);
 }
 
 - (void)applyThemeWithCachedImage:(nullable UIImage *)wallpaper {
@@ -81,14 +94,20 @@ static const NSInteger kLCATSecondaryBackdropTag = 0x4C434154;
 
     self.gradLayer.colors = @[(id)p.canvasTopColor.CGColor, (id)p.canvasBottomColor.CGColor];
     self.wallpaperView.image = wallpaper;
-    self.wallpaperView.alpha = wallpaper ? MIN(0.75, MAX(0.32, s.backgroundOpacity * 0.72)) : 0.0;
+    self.wallpaperView.alpha = wallpaper ? (p.isDark ? MIN(0.55, MAX(0.24, s.backgroundOpacity * 0.50))
+                                                     : MIN(0.58, MAX(0.26, s.backgroundOpacity * 0.54))) : 0.0;
 
-    UIBlurEffectStyle blurStyle = p.isDark ? UIBlurEffectStyleSystemThinMaterialDark : UIBlurEffectStyleSystemThinMaterialLight;
-    self.frostBlurView.effect = [UIBlurEffect effectWithStyle:blurStyle];
-    self.frostBlurView.alpha = s.ultraMinimalMode ? 0.0 : (wallpaper ? MAX(0.45, s.backgroundBlur) : 0.20);
+    // Only recreate UIBlurEffect when dark/light actually changes (never thrash blur layer!)
+    if (!self.blurInitialized || self.lastBlurWasDark != p.isDark) {
+        self.blurInitialized = YES;
+        self.lastBlurWasDark = p.isDark;
+        UIBlurEffectStyle style = p.isDark ? UIBlurEffectStyleSystemUltraThinMaterialDark : UIBlurEffectStyleSystemUltraThinMaterialLight;
+        self.frostBlurView.effect = [UIBlurEffect effectWithStyle:style];
+    }
+    self.frostBlurView.alpha = (s.ultraMinimalMode || !wallpaper) ? 0.0 : MIN(0.75, MAX(0.25, s.backgroundBlur * 0.72));
 
-    UIColor *veilBase = p.isDark ? p.canvasTopColor : UIColor.whiteColor;
-    self.readabilityVeil.backgroundColor = [veilBase colorWithAlphaComponent:wallpaper ? (p.isDark ? 0.44 : 0.34) : 0.12];
+    // Gentle theme-tinted veil (not bleached white) so native grouped cards & text pop cleanly
+    self.tintVeil.backgroundColor = [p.canvasTopColor colorWithAlphaComponent:wallpaper ? (p.isDark ? 0.36 : 0.22) : 0.08];
 
     if (s.ranaDecorationsEnabled && !s.ultraMinimalMode) {
         self.cornerEmblemLeft.image = LCATRanaMatchaIcon();
@@ -108,6 +127,7 @@ static const NSInteger kLCATSecondaryBackdropTag = 0x4C434154;
 @property (nonatomic, strong, nullable) UIImage *sharedWallpaperImage;
 @property (nonatomic, copy, nullable) NSString *loadedWallpaperPath;
 @property (nonatomic) NSUInteger decodeGeneration;
+@property (nonatomic) NSUInteger styleRevision;
 @property (nonatomic) BOOL suspended;
 @end
 
@@ -123,6 +143,7 @@ static const NSInteger kLCATSecondaryBackdropTag = 0x4C434154;
 - (instancetype)init {
     if ((self = [super init])) {
         _trackedControllers = [NSHashTable weakObjectsHashTable];
+        _styleRevision = 1;
         [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(reloadAllActiveBackdrops) name:LCATSettingsDidChangeNotification object:nil];
     }
     return self;
@@ -138,7 +159,6 @@ static const NSInteger kLCATSecondaryBackdropTag = 0x4C434154;
     if (rel.length == 0 || !LCATIsSafeRelativePath(rel)) return nil;
     NSString *ext = rel.pathExtension.lowercaseString;
     if ([ext isEqualToString:@"mp4"] || [ext isEqualToString:@"mov"] || [ext isEqualToString:@"m4v"]) {
-        // Keep secondary pages ultra-lightweight: skip video decoder on Settings/Tweaks/Sources!
         return nil;
     }
     NSString *full = [LCATSubdirectory(@"Backgrounds") stringByAppendingPathComponent:rel];
@@ -149,15 +169,18 @@ static const NSInteger kLCATSecondaryBackdropTag = 0x4C434154;
     if (self.suspended) return;
     NSString *path = [self currentStaticWallpaperFullPath];
     if (!path) {
-        self.loadedWallpaperPath = nil;
-        self.sharedWallpaperImage = nil;
+        if (self.loadedWallpaperPath || self.sharedWallpaperImage) {
+            self.loadedWallpaperPath = nil;
+            self.sharedWallpaperImage = nil;
+            self.styleRevision++;
+        }
         return;
     }
     if ([self.loadedWallpaperPath isEqualToString:path] && self.sharedWallpaperImage) return;
     self.loadedWallpaperPath = path;
     NSUInteger gen = ++self.decodeGeneration;
     __weak typeof(self) weakSelf = self;
-    LCATLoadDownsampledImageAsync(path, 1100.0, ^(UIImage * _Nullable img) {
+    LCATLoadDownsampledImageAsync(path, 1080.0, ^(UIImage * _Nullable img) {
         __strong typeof(weakSelf) strongSelf = weakSelf;
         if (!strongSelf || strongSelf.decodeGeneration != gen || strongSelf.suspended) return;
         strongSelf.sharedWallpaperImage = img;
@@ -173,106 +196,142 @@ static const NSInteger kLCATSecondaryBackdropTag = 0x4C434154;
     return !self.suspended && s.beautifyOtherPages && s.layoutMode != LCATLayoutModeNativeList;
 }
 
-static void LCATStyleSwiftUIListHierarchy(UIView *view,
-                                         BOOL enable,
-                                         UIColor *cellSurface,
-                                         UIColor *borderColor,
-                                         NSUInteger depth) {
-    if (!view || view.tag == kLCATSecondaryBackdropTag || depth > 7) return;
-    NSString *clsName = NSStringFromClass(view.class);
-
-    // Clear opaque backing of SwiftUI List/Form containers (UICollectionView / UITableView / Hosting wrapper)
-    if ([view isKindOfClass:UICollectionView.class] || [view isKindOfClass:UITableView.class]) {
-        view.backgroundColor = enable ? UIColor.clearColor : nil;
-        if ([view isKindOfClass:UITableView.class]) {
-            ((UITableView *)view).backgroundView = nil;
-        }
-        if ([view isKindOfClass:UICollectionView.class]) {
-            ((UICollectionView *)view).backgroundView = nil;
-        }
-    } else if ([clsName containsString:@"ListCollectionView"] ||
-               [clsName containsString:@"HostingView"] ||
-               [clsName containsString:@"ScrollView"]) {
-        if (enable && view.backgroundColor && ![view.backgroundColor isEqual:UIColor.clearColor]) {
-            CGFloat alpha = 0;
-            [view.backgroundColor getRed:nil green:nil blue:nil alpha:&alpha];
-            if (alpha > 0.95) {
-                view.backgroundColor = UIColor.clearColor;
-            }
-        }
+// ONLY clear outer SwiftUI List scroll container backgrounds (identical to .scrollContentBackground(.hidden)).
+// NEVER mutate individual UICollectionViewCell / UITableViewCell / header / footer views — that fights iOS 26
+// SwiftUI cell reuse and causes disappearing text & blocky headers during scroll!
+static BOOL LCATUpdateSwiftUIScrollContainers(UIView *view, BOOL enable, NSUInteger depth) {
+    if (!view || view.tag == kLCATSecondaryBackdropTag || depth > 4) return NO;
+    if ([view isKindOfClass:UICollectionViewCell.class] ||
+        [view isKindOfClass:UITableViewCell.class] ||
+        [view isKindOfClass:UICollectionReusableView.class] ||
+        [view isKindOfClass:UITableViewHeaderFooterView.class] ||
+        [view isKindOfClass:UINavigationBar.class] ||
+        [view isKindOfClass:UITabBar.class]) {
+        return NO;
     }
 
-    // Softly frost grouped list cells on Sources / Tweaks / Settings without hurting text readability
-    if ([view isKindOfClass:UICollectionViewCell.class] || [view isKindOfClass:UITableViewCell.class]) {
-        if (enable) {
-            view.backgroundColor = UIColor.clearColor;
-            if ([view isKindOfClass:UICollectionViewCell.class]) {
-                UICollectionViewCell *cell = (UICollectionViewCell *)view;
-                if (cell.backgroundView) {
-                    cell.backgroundView.backgroundColor = cellSurface;
-                    cell.backgroundView.layer.borderWidth = 0.6;
-                    cell.backgroundView.layer.borderColor = [borderColor colorWithAlphaComponent:0.28].CGColor;
-                } else {
-                    cell.contentView.backgroundColor = cellSurface;
-                }
-            } else if ([view isKindOfClass:UITableViewCell.class]) {
-                UITableViewCell *cell = (UITableViewCell *)view;
-                cell.backgroundColor = cellSurface;
-            }
-        } else {
-            view.backgroundColor = nil;
-            if ([view isKindOfClass:UICollectionViewCell.class]) {
-                UICollectionViewCell *cell = (UICollectionViewCell *)view;
-                cell.contentView.backgroundColor = nil;
-                if (cell.backgroundView) {
-                    cell.backgroundView.backgroundColor = nil;
-                    cell.backgroundView.layer.borderWidth = 0.0;
-                }
-            }
-        }
-        return; // Don't recurse inside cell labels/toggles/icons
+    BOOL found = NO;
+    if ([view isKindOfClass:UICollectionView.class]) {
+        UICollectionView *cv = (UICollectionView *)view;
+        cv.backgroundColor = enable ? UIColor.clearColor : nil;
+        if (enable && cv.backgroundView != nil) cv.backgroundView = nil;
+        // Stop recursion immediately — NEVER touch cells or reusable headers/footers inside!
+        return YES;
+    }
+    if ([view isKindOfClass:UITableView.class]) {
+        UITableView *tv = (UITableView *)view;
+        tv.backgroundColor = enable ? UIColor.clearColor : nil;
+        if (enable && tv.backgroundView != nil) tv.backgroundView = nil;
+        return YES;
     }
 
     for (UIView *sub in view.subviews) {
-        LCATStyleSwiftUIListHierarchy(sub, enable, cellSurface, borderColor, depth + 1);
+        if (LCATUpdateSwiftUIScrollContainers(sub, enable, depth + 1)) {
+            found = YES;
+        }
     }
+    return found;
 }
 
 - (void)applyThemeToNavigationController:(UINavigationController *)nav enable:(BOOL)enable {
     if (!nav || !nav.navigationBar) return;
+    NSNumber *token = @(self.styleRevision * 2 + (enable ? 1 : 0));
+    NSNumber *applied = objc_getAssociatedObject(nav, kLCATBarStyleRevisionKey);
+    if ([applied isEqualToNumber:token]) return;
+    objc_setAssociatedObject(nav, kLCATBarStyleRevisionKey, token, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+
     LCATSettingsStore *s = [LCATSettingsStore shared];
     LCATThemePreset *p = [s activePreset];
     if (enable && s.applyGlobalBarTheming) {
-        UINavigationBarAppearance *nap = [UINavigationBarAppearance new];
-        [nap configureWithTransparentBackground];
-        nap.backgroundEffect = [UIBlurEffect effectWithStyle:p.isDark ? UIBlurEffectStyleSystemUltraThinMaterialDark : UIBlurEffectStyleSystemUltraThinMaterialLight];
-        nap.backgroundColor = [p.cardTintColor colorWithAlphaComponent:p.isDark ? 0.18 : 0.24];
-        nap.titleTextAttributes = @{NSForegroundColorAttributeName: [s resolvedTextColor]};
-        nap.largeTitleTextAttributes = @{NSForegroundColorAttributeName: [s resolvedTextColor]};
-        nav.navigationBar.standardAppearance = nap;
-        nav.navigationBar.scrollEdgeAppearance = nap;
         nav.navigationBar.tintColor = [s resolvedPrimaryColor];
+        nav.overrideUserInterfaceStyle = p.isDark ? UIUserInterfaceStyleDark : UIUserInterfaceStyleLight;
+        // On iOS 26/27 (native Liquid Glass), DO NOT clobber standardAppearance/scrollEdgeAppearance
+        // with legacy UIBlurEffect — native Liquid Glass navigation bars & large titles stay razor-sharp!
+        if (!LCATIsNativeLiquidGlassAvailable()) {
+            UINavigationBarAppearance *std = [UINavigationBarAppearance new];
+            [std configureWithTransparentBackground];
+            std.backgroundEffect = [UIBlurEffect effectWithStyle:p.isDark ? UIBlurEffectStyleSystemUltraThinMaterialDark : UIBlurEffectStyleSystemUltraThinMaterialLight];
+            std.backgroundColor = [p.cardTintColor colorWithAlphaComponent:p.isDark ? 0.16 : 0.22];
+            std.titleTextAttributes = @{NSForegroundColorAttributeName: [s resolvedTextColor]};
+            std.largeTitleTextAttributes = @{NSForegroundColorAttributeName: [s resolvedTextColor]};
+
+            UINavigationBarAppearance *edge = [UINavigationBarAppearance new];
+            [edge configureWithTransparentBackground];
+            edge.titleTextAttributes = @{NSForegroundColorAttributeName: [s resolvedTextColor]};
+            edge.largeTitleTextAttributes = @{NSForegroundColorAttributeName: [s resolvedTextColor]};
+
+            nav.navigationBar.standardAppearance = std;
+            nav.navigationBar.scrollEdgeAppearance = edge;
+        }
     } else if (!enable) {
-        UINavigationBarAppearance *def = [UINavigationBarAppearance new];
-        [def configureWithDefaultBackground];
-        nav.navigationBar.standardAppearance = def;
-        nav.navigationBar.scrollEdgeAppearance = nil;
         nav.navigationBar.tintColor = nil;
+        nav.overrideUserInterfaceStyle = UIUserInterfaceStyleUnspecified;
+        if (!LCATIsNativeLiquidGlassAvailable()) {
+            UINavigationBarAppearance *def = [UINavigationBarAppearance new];
+            [def configureWithDefaultBackground];
+            nav.navigationBar.standardAppearance = def;
+            nav.navigationBar.scrollEdgeAppearance = nil;
+        }
     }
 }
 
-- (void)applyOrRestoreOnController:(UIViewController *)vc enable:(BOOL)enable {
+- (void)applyThemeToTabBarController:(UITabBarController *)tbc enable:(BOOL)enable {
+    if (!tbc || !tbc.tabBar) return;
+    NSNumber *token = @(self.styleRevision * 2 + (enable ? 1 : 0));
+    NSNumber *applied = objc_getAssociatedObject(tbc, kLCATBarStyleRevisionKey);
+    if ([applied isEqualToNumber:token]) return;
+    objc_setAssociatedObject(tbc, kLCATBarStyleRevisionKey, token, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+
+    LCATSettingsStore *s = [LCATSettingsStore shared];
+    LCATThemePreset *p = [s activePreset];
+    if (enable && s.applyGlobalBarTheming) {
+        tbc.tabBar.tintColor = [s resolvedPrimaryColor];
+        // On iOS 26/27, preserve native floating Liquid Glass tab bar without legacy UIBlurEffect artifacts!
+        if (!LCATIsNativeLiquidGlassAvailable()) {
+            UITabBarAppearance *ap = [UITabBarAppearance new];
+            [ap configureWithTransparentBackground];
+            ap.backgroundEffect = [UIBlurEffect effectWithStyle:p.isDark ? UIBlurEffectStyleSystemUltraThinMaterialDark : UIBlurEffectStyleSystemUltraThinMaterialLight];
+            ap.backgroundColor = [p.cardTintColor colorWithAlphaComponent:p.isDark ? 0.22 : 0.28];
+            tbc.tabBar.standardAppearance = ap;
+            tbc.tabBar.scrollEdgeAppearance = ap;
+        }
+    } else if (!enable) {
+        tbc.tabBar.tintColor = nil;
+        if (!LCATIsNativeLiquidGlassAvailable()) {
+            UITabBarAppearance *def = [UITabBarAppearance new];
+            [def configureWithDefaultBackground];
+            tbc.tabBar.standardAppearance = def;
+            tbc.tabBar.scrollEdgeAppearance = nil;
+        }
+    }
+}
+
+- (void)applyOrRestoreOnController:(UIViewController *)vc enable:(BOOL)enable force:(BOOL)force {
     if (!vc || !vc.isViewLoaded || !vc.view) return;
     NSString *clsName = NSStringFromClass(vc.class);
-    // Never restyle system pickers, alerts, or our own launcher/editor VCs
     if ([clsName hasPrefix:@"LCAT"] || [clsName hasPrefix:@"UIAlert"] || [clsName hasPrefix:@"PHPicker"] || [clsName hasPrefix:@"UIDocument"]) {
         return;
     }
     if (![clsName containsString:@"HostingController"]) return;
 
+    LCATBeautifyState *state = objc_getAssociatedObject(vc, kLCATBeautifyStateKey);
+    if (!state) {
+        state = [LCATBeautifyState new];
+        objc_setAssociatedObject(vc, kLCATBeautifyStateKey, state, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+
+    LCATSecondaryBackdropView *bg = objc_getAssociatedObject(vc, kLCATSecondaryBackdropKey);
+
+    // Fast no-op path during the 0.12s discovery tick so scrolling is 100% untouched & 120fps!
+    if (!force && state.appliedRevision == self.styleRevision && state.appliedEnabled == enable) {
+        if (!enable) return;
+        if (bg && bg.superview == vc.view && (state.foundScrollContainer || state.mountRetries >= 4)) {
+            return;
+        }
+    }
+
     LCATSettingsStore *s = [LCATSettingsStore shared];
     LCATThemePreset *p = [s activePreset];
-    LCATSecondaryBackdropView *bg = objc_getAssociatedObject(vc, kLCATSecondaryBackdropKey);
 
     if (enable) {
         if (!bg || bg.superview != vc.view) {
@@ -281,16 +340,21 @@ static void LCATStyleSwiftUIListHierarchy(UIView *view,
             [vc.view insertSubview:bg atIndex:0];
             objc_setAssociatedObject(vc, kLCATSecondaryBackdropKey, bg, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         }
-        bg.frame = vc.view.bounds;
         if (vc.view.subviews.firstObject != bg) {
             [vc.view sendSubviewToBack:bg];
         }
-        [bg applyThemeWithCachedImage:self.sharedWallpaperImage];
+        if (force || state.appliedRevision != self.styleRevision || !state.appliedEnabled) {
+            [bg applyThemeWithCachedImage:self.sharedWallpaperImage];
+        }
         vc.view.backgroundColor = UIColor.clearColor;
         vc.view.tintColor = [s resolvedPrimaryColor];
+        vc.overrideUserInterfaceStyle = p.isDark ? UIUserInterfaceStyleDark : UIUserInterfaceStyleLight;
 
-        UIColor *cellSurface = [p.cardTintColor colorWithAlphaComponent:p.isDark ? MAX(0.42, s.cardOpacity * 0.72) : MAX(0.56, s.cardOpacity * 0.86)];
-        LCATStyleSwiftUIListHierarchy(vc.view, YES, cellSurface, [s resolvedCardBorderColor], 0);
+        BOOL foundList = LCATUpdateSwiftUIScrollContainers(vc.view, YES, 0);
+        state.appliedRevision = self.styleRevision;
+        state.appliedEnabled = YES;
+        state.foundScrollContainer = foundList;
+        state.mountRetries = foundList ? 4 : (state.mountRetries + 1);
         [self.trackedControllers addObject:vc];
     } else {
         if (bg) {
@@ -299,7 +363,12 @@ static void LCATStyleSwiftUIListHierarchy(UIView *view,
         }
         vc.view.backgroundColor = nil;
         vc.view.tintColor = nil;
-        LCATStyleSwiftUIListHierarchy(vc.view, NO, UIColor.clearColor, UIColor.clearColor, 0);
+        vc.overrideUserInterfaceStyle = UIUserInterfaceStyleUnspecified;
+        LCATUpdateSwiftUIScrollContainers(vc.view, NO, 0);
+        state.appliedRevision = self.styleRevision;
+        state.appliedEnabled = NO;
+        state.foundScrollContainer = NO;
+        state.mountRetries = 0;
     }
 }
 
@@ -307,25 +376,7 @@ static void LCATStyleSwiftUIListHierarchy(UIView *view,
     if (!vc || vc == skipVC) return;
     if ([vc isKindOfClass:UITabBarController.class]) {
         UITabBarController *tbc = (UITabBarController *)vc;
-        LCATSettingsStore *s = [LCATSettingsStore shared];
-        LCATThemePreset *p = [s activePreset];
-        if (tbc.tabBar) {
-            if (enable && s.applyGlobalBarTheming) {
-                UITabBarAppearance *ap = [UITabBarAppearance new];
-                [ap configureWithTransparentBackground];
-                ap.backgroundEffect = [UIBlurEffect effectWithStyle:p.isDark ? UIBlurEffectStyleSystemUltraThinMaterialDark : UIBlurEffectStyleSystemUltraThinMaterialLight];
-                ap.backgroundColor = [p.cardTintColor colorWithAlphaComponent:p.isDark ? 0.24 : 0.30];
-                tbc.tabBar.standardAppearance = ap;
-                tbc.tabBar.scrollEdgeAppearance = ap;
-                tbc.tabBar.tintColor = [s resolvedPrimaryColor];
-            } else if (!enable) {
-                UITabBarAppearance *def = [UITabBarAppearance new];
-                [def configureWithDefaultBackground];
-                tbc.tabBar.standardAppearance = def;
-                tbc.tabBar.scrollEdgeAppearance = nil;
-                tbc.tabBar.tintColor = nil;
-            }
-        }
+        [self applyThemeToTabBarController:tbc enable:enable];
         if (tbc.selectedViewController) {
             [self walkAndStyleController:tbc.selectedViewController skipping:skipVC enable:enable];
         }
@@ -336,11 +387,11 @@ static void LCATStyleSwiftUIListHierarchy(UIView *view,
         UIViewController *top = nav.topViewController;
         if (top && top != skipVC) {
             [self applyThemeToNavigationController:nav enable:enable];
-            [self applyOrRestoreOnController:top enable:enable];
+            [self applyOrRestoreOnController:top enable:enable force:NO];
         }
         return;
     }
-    [self applyOrRestoreOnController:vc enable:enable];
+    [self applyOrRestoreOnController:vc enable:enable force:NO];
     for (UIViewController *child in vc.childViewControllers) {
         [self walkAndStyleController:child skipping:skipVC enable:enable];
     }
@@ -354,13 +405,17 @@ static void LCATStyleSwiftUIListHierarchy(UIView *view,
 }
 
 - (void)reloadAllActiveBackdrops {
+    self.styleRevision++;
     BOOL enable = [self shouldBeautifyNow];
     if (enable) [self ensureSharedWallpaperLoaded];
     for (UIViewController *vc in [self.trackedControllers.allObjects copy]) {
         if (vc.navigationController) {
             [self applyThemeToNavigationController:vc.navigationController enable:enable];
         }
-        [self applyOrRestoreOnController:vc enable:enable];
+        if (vc.tabBarController) {
+            [self applyThemeToTabBarController:vc.tabBarController enable:enable];
+        }
+        [self applyOrRestoreOnController:vc enable:enable force:YES];
     }
 }
 

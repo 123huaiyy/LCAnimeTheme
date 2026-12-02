@@ -486,17 +486,23 @@ static void LCATCollectNativeSearchFields(UIView *view, UIView *skip, NSMutableA
 - (void)layoutHeaderButtons {
     CGFloat w = self.headerGlassBar.bounds.size.width;
     CGFloat h = self.headerGlassBar.bounds.size.height;
-    CGFloat pad = 6.0;
+    BOOL compact = (w < 345.0);
+    CGFloat pad = compact ? 4.0 : 6.0;
+    CGFloat gap = compact ? 3.0 : 5.0;
     CGFloat btnH = h - 8.0;
     CGFloat y = 4.0;
 
-    self.nativeButton.frame = CGRectMake(pad, y, 66.0, btnH);
-    self.layoutButton.frame = CGRectMake(CGRectGetMaxX(self.nativeButton.frame) + 5.0, y, 66.0, btnH);
-    self.sortButton.frame = CGRectMake(CGRectGetMaxX(self.layoutButton.frame) + 5.0, y, 34.0, btnH);
-    CGFloat settingsW = 98.0;
+    CGFloat nativeW = compact ? 58.0 : 66.0;
+    CGFloat layoutW = compact ? 58.0 : 66.0;
+    CGFloat iconBtnW = compact ? 30.0 : 34.0;
+    CGFloat settingsW = compact ? 88.0 : 98.0;
+
+    self.nativeButton.frame = CGRectMake(pad, y, nativeW, btnH);
+    self.layoutButton.frame = CGRectMake(CGRectGetMaxX(self.nativeButton.frame) + gap, y, layoutW, btnH);
+    self.sortButton.frame = CGRectMake(CGRectGetMaxX(self.layoutButton.frame) + gap, y, iconBtnW, btnH);
     self.settingsButton.frame = CGRectMake(MAX(pad, w - settingsW - pad), y, settingsW, btnH);
     if (!self.sideStoreButton.hidden) {
-        self.sideStoreButton.frame = CGRectMake(CGRectGetMinX(self.settingsButton.frame) - 38.0, y, 34.0, btnH);
+        self.sideStoreButton.frame = CGRectMake(CGRectGetMinX(self.settingsButton.frame) - iconBtnW - gap, y, iconBtnW, btnH);
     }
 }
 
@@ -556,11 +562,15 @@ static void LCATCollectNativeSearchFields(UIView *view, UIView *skip, NSMutableA
     self.launcherPanel.hidden = native;
     self.returnPillGlass.hidden = !native;
 
-    // Mascot Z-order (behind apps vs above apps; never occluding thanks to hitTest passthrough!)
+    // Mascot Z-order (behind apps vs above apps; never occluding interactive bars or HUD pills!)
     if (s.mascotAboveApps) {
         [self.launcherPanel bringSubviewToFront:self.mascotView];
         [self.launcherPanel bringSubviewToFront:self.headerGlassBar];
+        [self.launcherPanel bringSubviewToFront:self.searchGlassWrap];
+        [self.launcherPanel bringSubviewToFront:self.categoryScrollView];
         [self.launcherPanel bringSubviewToFront:self.consoleActionDock];
+        [self.launcherPanel bringSubviewToFront:self.statusPillGlass];
+        [self.launcherPanel bringSubviewToFront:self.miniBGMPill];
     } else {
         [self.launcherPanel insertSubview:self.mascotView aboveSubview:self.backgroundEngine];
     }
@@ -636,19 +646,24 @@ static void LCATCollectNativeSearchFields(UIView *view, UIView *skip, NSMutableA
 
     if (tbc && tbc.tabBar) {
         if (active) {
-            UITabBarAppearance *ap = [UITabBarAppearance new];
-            [ap configureWithTransparentBackground];
-            ap.backgroundEffect = [UIBlurEffect effectWithStyle:preset.isDark ? UIBlurEffectStyleSystemUltraThinMaterialDark : UIBlurEffectStyleSystemUltraThinMaterialLight];
-            ap.backgroundColor = [preset.cardTintColor colorWithAlphaComponent:preset.isDark ? 0.25 : 0.30];
-            tbc.tabBar.standardAppearance = ap;
-            tbc.tabBar.scrollEdgeAppearance = ap;
             tbc.tabBar.tintColor = [s resolvedPrimaryColor];
+            // On iOS 26/27, keep native floating Liquid Glass tab bar intact (no legacy UIBlurEffect band)
+            if (!LCATIsNativeLiquidGlassAvailable()) {
+                UITabBarAppearance *ap = [UITabBarAppearance new];
+                [ap configureWithTransparentBackground];
+                ap.backgroundEffect = [UIBlurEffect effectWithStyle:preset.isDark ? UIBlurEffectStyleSystemUltraThinMaterialDark : UIBlurEffectStyleSystemUltraThinMaterialLight];
+                ap.backgroundColor = [preset.cardTintColor colorWithAlphaComponent:preset.isDark ? 0.25 : 0.30];
+                tbc.tabBar.standardAppearance = ap;
+                tbc.tabBar.scrollEdgeAppearance = ap;
+            }
         } else {
-            UITabBarAppearance *def = [UITabBarAppearance new];
-            [def configureWithDefaultBackground];
-            tbc.tabBar.standardAppearance = def;
-            tbc.tabBar.scrollEdgeAppearance = nil;
             tbc.tabBar.tintColor = nil;
+            if (!LCATIsNativeLiquidGlassAvailable()) {
+                UITabBarAppearance *def = [UITabBarAppearance new];
+                [def configureWithDefaultBackground];
+                tbc.tabBar.standardAppearance = def;
+                tbc.tabBar.scrollEdgeAppearance = nil;
+            }
         }
     }
     if (nav && nav.navigationBar) {
@@ -1398,7 +1413,8 @@ static void LCATCollectNativeSearchFields(UIView *view, UIView *skip, NSMutableA
         case UIGestureRecognizerStateChanged: {
             if (!self.pressEntry || self.menuShownDuringPress) return;
             CGFloat dist = hypot(pt.x - self.pressStartPoint.x, pt.y - self.pressStartPoint.y);
-            if (!self.movedDuringPress && dist > 7.0 && self.searchBar.text.length == 0) {
+            BOOL canReorderNow = (self.searchBar.text.length == 0 && [[LCATSettingsStore shared].selectedCategoryKey isEqualToString:@"__all__"]);
+            if (!self.movedDuringPress && dist > 7.0 && canReorderNow) {
                 self.movedDuringPress = YES;
                 self.menuToken++;
                 self.draggingCell = YES;
@@ -1433,11 +1449,11 @@ static void LCATCollectNativeSearchFields(UIView *view, UIView *skip, NSMutableA
 }
 
 - (BOOL)collectionView:(UICollectionView *)collectionView canMoveItemAtIndexPath:(NSIndexPath *)indexPath {
-    return self.searchBar.text.length == 0;
+    return self.searchBar.text.length == 0 && [[LCATSettingsStore shared].selectedCategoryKey isEqualToString:@"__all__"];
 }
 
 - (void)collectionView:(UICollectionView *)collectionView moveItemAtIndexPath:(NSIndexPath *)src toIndexPath:(NSIndexPath *)dst {
-    if (self.searchBar.text.length > 0) return;
+    if (self.searchBar.text.length > 0 || ![[LCATSettingsStore shared].selectedCategoryKey isEqualToString:@"__all__"]) return;
     NSMutableArray<LCATAppEntry *> *mut = [self.filtered mutableCopy];
     if ((NSUInteger)src.item >= mut.count) return;
     LCATAppEntry *moved = mut[(NSUInteger)src.item];
@@ -1452,6 +1468,7 @@ static void LCATCollectNativeSearchFields(UIView *view, UIView *skip, NSMutableA
     NSMutableArray<NSString *> *keys = [NSMutableArray arrayWithCapacity:self.filtered.count];
     for (LCATAppEntry *e in self.filtered) [keys addObject:e.folderName];
     LCATSettingsStore *s = [LCATSettingsStore shared];
+    s.sortMode = LCATSortModeCustom;
     s.appSortOrder = keys;
     [s saveAndNotify];
     [LCATHostBridge syncCustomSortOrderToLiveContainerIfEnabled:self.filtered];
