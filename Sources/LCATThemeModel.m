@@ -327,6 +327,7 @@
     self.openDetailOnTap = NO;
     self.gameControllerEnabled = YES;
     self.showMiniBGMController = YES;
+    self.desktopDockEnabled = YES;
 }
 
 - (NSString *)settingsFilePath {
@@ -450,6 +451,7 @@ static CGFloat LCATOptFloat(NSDictionary *d, NSString *k, CGFloat def, CGFloat l
     self.openDetailOnTap = LCATOptBool(d, @"openDetailOnTap", self.openDetailOnTap);
     self.gameControllerEnabled = LCATOptBool(d, @"gameControllerEnabled", self.gameControllerEnabled);
     self.showMiniBGMController = LCATOptBool(d, @"showMiniBGMController", self.showMiniBGMController);
+    self.desktopDockEnabled = LCATOptBool(d, @"desktopDockEnabled", self.desktopDockEnabled);
 }
 
 - (NSDictionary *)serializedDictionary {
@@ -545,6 +547,7 @@ static CGFloat LCATOptFloat(NSDictionary *d, NSString *k, CGFloat def, CGFloat l
     d[@"openDetailOnTap"] = @(self.openDetailOnTap);
     d[@"gameControllerEnabled"] = @(self.gameControllerEnabled);
     d[@"showMiniBGMController"] = @(self.showMiniBGMController);
+    d[@"desktopDockEnabled"] = @(self.desktopDockEnabled);
     return d;
 }
 

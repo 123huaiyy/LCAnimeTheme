@@ -2,6 +2,7 @@
 #import "LCATCommon.h"
 #import "LCATGlassAndDecor.h"
 #import "LCATBackgroundEngine.h"
+#import "LCATSpringBoardUI.h"
 #import <QuartzCore/QuartzCore.h>
 
 @interface LCATGameDetailSheetViewController ()
@@ -428,9 +429,7 @@
             NSString *urlStr = [LCATHostBridge launchURLStringForEntry:self.entry containerUUID:nil forceJIT:nil];
             if (urlStr.length) {
                 UIPasteboard.generalPasteboard.string = urlStr;
-                UIAlertController *al = [UIAlertController alertControllerWithTitle:@"已复制启动链接" message:urlStr preferredStyle:UIAlertControllerStyleAlert];
-                [al addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleCancel handler:nil]];
-                [self presentViewController:al animated:YES completion:nil];
+                [LCATToastBannerView showInView:self.view symbolName:@"link" message:@"已复制启动 URL"];
             }
             break;
         }

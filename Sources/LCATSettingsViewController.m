@@ -192,7 +192,7 @@ typedef NS_ENUM(NSInteger, LCATColorTarget) {
     switch (section) {
         case 0: return 5;  // Preset selector / Primary color / Text color / Card border color / Rana decor toggle
         case 1: return 11; // Portrait bg / Landscape bg / Blur / Brightness / Opacity / Scale / OffsetX / OffsetY / Crop / Parallax / Clear bg
-        case 2: return 17; // Layout / Columns / IconSize / Spacing / CornerRadius / IconBorder / IconGlow / CardOpacity / ShowNames / FontFamily / FontSize / ShowJIT / PerGameAutoTheme / SortMode / CategoryBar / AutoAccent / OpenDetailOnTap
+        case 2: return 18; // Layout / Columns / IconSize / Spacing / CornerRadius / IconBorder / IconGlow / CardOpacity / ShowNames / FontFamily / FontSize / ShowJIT / PerGameAutoTheme / SortMode / CategoryBar / AutoAccent / OpenDetailOnTap / DesktopDock
         case 3: return 10; // LiquidGlass / Native iOS26 Glass / Intensity / NavStyle / ButtonStyle / PopupStyle / GlobalBars / BeautifyOtherPages / AutoLandscapeConsole / StatusPill
         case 4: return 12; // ParticlesToggle / ParticleType / Density / Speed / AnimMaster / AnimSpeed / CardScale / IconBounce / Crossfade / LaunchFlash / MenuGlass+ButtonGlow / HapticStrength
         case 5: return 11; // MascotToggle / ImportPNG / X / Y / Scale / Opacity / LayerAbove / DragEdit / Breathing / Voices+Dialogues / LocalLive2D
@@ -330,7 +330,8 @@ typedef NS_ENUM(NSInteger, LCATColorTarget) {
         if (row == 13) return [self valueCellTitle:@"应用排序方式" detail:[LCATSettingsStore nameForSortMode:s.sortMode] colorDot:nil];
         if (row == 14) return [self switchCellTitle:@"显示游戏分类筛选栏" value:s.showCategoryBar tag:129 action:@selector(switchChanged:)];
         if (row == 15) return [self switchCellTitle:@"智能图标/封面自动取色光效" value:s.autoGameAccentColor tag:130 action:@selector(switchChanged:)];
-        return [self switchCellTitle:@"轻点游戏先打开详情页" value:s.openDetailOnTap tag:131 action:@selector(switchChanged:)];
+        if (row == 16) return [self switchCellTitle:@"轻点游戏先打开详情页" value:s.openDetailOnTap tag:131 action:@selector(switchChanged:)];
+        return [self switchCellTitle:@"iOS 桌面显示底部悬浮 Dock 栏" value:s.desktopDockEnabled tag:135 action:@selector(switchChanged:)];
     }
     if (sec == 3) {
         if (row == 0) return [self switchCellTitle:@"启用 iOS 液态玻璃材质" value:s.liquidGlassEnabled tag:107 action:@selector(switchChanged:)];
@@ -463,6 +464,7 @@ typedef NS_ENUM(NSInteger, LCATColorTarget) {
         case 132: s.showStatusPill = on; break;
         case 133: s.showMiniBGMController = on; break;
         case 134: s.gameControllerEnabled = on; break;
+        case 135: s.desktopDockEnabled = on; break;
         default: break;
     }
     [s saveAndNotify];

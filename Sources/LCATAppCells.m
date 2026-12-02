@@ -37,34 +37,55 @@ static void LCATApplyIconDecoration(UIImageView *iconView,
                                     CGFloat iconSize,
                                     LCATSettingsStore *settings,
                                     UIColor *accent) {
-    CGFloat radius = settings.iconCornerRadius > 0.5 ? MIN(settings.iconCornerRadius, iconSize * 0.5) : iconSize * 0.2237;
+    CGFloat radius = settings.iconCornerRadius > 0.5 ? MIN(settings.iconCornerRadius, iconSize * 0.5) : iconSize * 0.225;
     iconView.layer.cornerRadius = radius;
     iconView.layer.cornerCurve = kCACornerCurveContinuous;
     iconView.clipsToBounds = YES;
 
     if (settings.iconBorderEnabled) {
-        iconView.layer.borderWidth = 1.2;
-        iconView.layer.borderColor = [[settings resolvedCardBorderColor] colorWithAlphaComponent:0.75].CGColor;
+        iconView.layer.borderWidth = 0.75;
+        iconView.layer.borderColor = (settings.activePreset.isDark
+                                      ? [UIColor colorWithWhite:1.0 alpha:0.24]
+                                      : [UIColor colorWithWhite:1.0 alpha:0.65]).CGColor;
     } else {
-        iconView.layer.borderWidth = 0.0;
+        iconView.layer.borderWidth = 0.35;
+        iconView.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.18].CGColor;
     }
 
     if (glowWrapper) {
         glowWrapper.layer.cornerRadius = radius;
-        if (settings.iconGlowEnabled && !settings.ultraMinimalMode) {
-            glowWrapper.layer.shadowColor = accent.CGColor;
-            glowWrapper.layer.shadowRadius = settings.activePreset.defaultGlowRadius * 0.7;
-            glowWrapper.layer.shadowOffset = CGSizeMake(0, 3);
-            glowWrapper.layer.shadowOpacity = settings.activePreset.isDark ? 0.45 : 0.28;
-        } else {
+        glowWrapper.layer.cornerCurve = kCACornerCurveContinuous;
+        if (settings.ultraMinimalMode) {
             glowWrapper.layer.shadowOpacity = 0.0;
+        } else if (settings.iconGlowEnabled) {
+            glowWrapper.layer.shadowColor = accent.CGColor;
+            glowWrapper.layer.shadowRadius = settings.activePreset.defaultGlowRadius * 0.65;
+            glowWrapper.layer.shadowOffset = CGSizeMake(0, 3.5);
+            glowWrapper.layer.shadowOpacity = settings.activePreset.isDark ? 0.42 : 0.26;
+        } else {
+            // Subtle realistic iOS SpringBoard ambient drop shadow
+            glowWrapper.layer.shadowColor = UIColor.blackColor.CGColor;
+            glowWrapper.layer.shadowRadius = 7.0;
+            glowWrapper.layer.shadowOffset = CGSizeMake(0, 3.5);
+            glowWrapper.layer.shadowOpacity = settings.activePreset.isDark ? 0.38 : 0.20;
         }
     }
 }
 
 #pragma mark - LCATBaseAppCell
 
+@interface LCATBaseAppCell ()
+@property (nonatomic, strong, nullable) UIButton *jiggleDeleteButton;
+@property (nonatomic, copy, nullable) void (^jiggleDeleteHandler)(void);
+@property (nonatomic) BOOL jiggleActive;
+@end
+
 @implementation LCATBaseAppCell
+
+- (void)prepareForReuse {
+    [super prepareForReuse];
+    [self setJiggleEditing:NO phase:0 showDeleteBadge:NO onDeleteTapped:nil];
+}
 
 - (void)configureWithEntry:(LCATAppEntry *)entry
                 gameConfig:(LCATGameCustomConfig *)gameConfig
@@ -81,8 +102,100 @@ static void LCATApplyIconDecoration(UIImageView *iconView,
 - (void)updateIconImage:(UIImage *)icon {}
 - (void)updateCoverImage:(nullable UIImage *)cover {}
 
+- (UIView *)contextMenuPreviewTargetView {
+    return self.contentView;
+}
+
+- (CGFloat)contextMenuPreviewCornerRadius {
+    return 18.0;
+}
+
+- (void)ensureJiggleDeleteButton {
+    if (self.jiggleDeleteButton) return;
+    UIButton *btn = [UIButton buttonWithType:UIButtonTypeCustom];
+    btn.frame = CGRectMake(0, 0, 22, 22);
+    btn.layer.cornerRadius = 11.0;
+    btn.clipsToBounds = YES;
+    UIVisualEffectView *blur = [[UIVisualEffectView alloc] initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemChromeMaterialLight]];
+    blur.frame = btn.bounds;
+    blur.userInteractionEnabled = NO;
+    [btn addSubview:blur];
+    UIImageSymbolConfiguration *sym = [UIImageSymbolConfiguration configurationWithPointSize:11.0 weight:UIImageSymbolWeightBold];
+    UIImageView *minus = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"minus" withConfiguration:sym]];
+    minus.tintColor = [UIColor colorWithWhite:0.15 alpha:0.90];
+    minus.contentMode = UIViewContentModeCenter;
+    minus.frame = btn.bounds;
+    minus.userInteractionEnabled = NO;
+    [btn addSubview:minus];
+    btn.hidden = YES;
+    [btn addTarget:self action:@selector(handleJiggleDeleteTap) forControlEvents:UIControlEventTouchUpInside];
+    [self.contentView addSubview:btn];
+    self.jiggleDeleteButton = btn;
+}
+
+- (void)handleJiggleDeleteTap {
+    LCATHapticImpact(UIImpactFeedbackStyleMedium, 0.7);
+    if (self.jiggleDeleteHandler) self.jiggleDeleteHandler();
+}
+
+- (void)layoutJiggleDeleteBadge {
+    if (!self.jiggleDeleteButton || self.jiggleDeleteButton.hidden) return;
+    UIView *target = [self contextMenuPreviewTargetView];
+    CGRect targetFrame = [target convertRect:target.bounds toView:self.contentView];
+    self.jiggleDeleteButton.center = CGPointMake(MAX(12.0, CGRectGetMinX(targetFrame) + 3.0),
+                                                 MAX(12.0, CGRectGetMinY(targetFrame) + 3.0));
+    [self.contentView bringSubviewToFront:self.jiggleDeleteButton];
+}
+
+- (void)setJiggleEditing:(BOOL)editing
+                   phase:(CFTimeInterval)phase
+         showDeleteBadge:(BOOL)showDelete
+          onDeleteTapped:(nullable void (^)(void))onDelete {
+    self.jiggleActive = editing;
+    self.jiggleDeleteHandler = [onDelete copy];
+    if (editing) {
+        if (showDelete) {
+            [self ensureJiggleDeleteButton];
+            self.jiggleDeleteButton.hidden = NO;
+            [self layoutJiggleDeleteBadge];
+        } else {
+            self.jiggleDeleteButton.hidden = YES;
+        }
+        if (![self.contentView.layer animationForKey:@"lcat_springboard_jiggle"]) {
+            CAKeyframeAnimation *rot = [CAKeyframeAnimation animationWithKeyPath:@"transform.rotation.z"];
+            rot.values = @[@(-0.036), @(0.036), @(-0.036)];
+            rot.duration = 0.25;
+            rot.repeatCount = HUGE_VALF;
+
+            CAKeyframeAnimation *bob = [CAKeyframeAnimation animationWithKeyPath:@"transform.translation.y"];
+            bob.values = @[@(-0.7), @(0.7), @(-0.7)];
+            bob.duration = 0.28;
+            bob.repeatCount = HUGE_VALF;
+
+            CAAnimationGroup *grp = [CAAnimationGroup animation];
+            grp.animations = @[rot, bob];
+            grp.duration = 0.28;
+            grp.repeatCount = HUGE_VALF;
+            grp.timeOffset = phase;
+            grp.removedOnCompletion = NO;
+            [self.contentView.layer addAnimation:grp forKey:@"lcat_springboard_jiggle"];
+        }
+    } else {
+        [self.contentView.layer removeAnimationForKey:@"lcat_springboard_jiggle"];
+        self.jiggleDeleteButton.hidden = YES;
+    }
+}
+
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    if (self.jiggleActive) {
+        [self layoutJiggleDeleteBadge];
+    }
+}
+
 - (void)setHighlighted:(BOOL)highlighted {
     [super setHighlighted:highlighted];
+    if (self.jiggleActive) return;
     LCATSettingsStore *store = [LCATSettingsStore shared];
     if (![store effectiveAnimationsEnabled] || !store.animIconBounceEnabled) {
         self.contentView.alpha = highlighted ? 0.72 : 1.0;
@@ -91,7 +204,7 @@ static void LCATApplyIconDecoration(UIImageView *iconView,
     CGFloat dur = [store effectiveDuration:highlighted ? 0.14 : 0.34];
     if (highlighted) {
         [UIView animateWithDuration:dur delay:0 options:UIViewAnimationOptionAllowUserInteraction | UIViewAnimationOptionCurveEaseOut animations:^{
-            self.contentView.transform = CGAffineTransformMakeScale(0.93, 0.93);
+            self.contentView.transform = CGAffineTransformMakeScale(0.92, 0.92);
             self.contentView.alpha = 0.88;
         } completion:nil];
     } else {
@@ -134,6 +247,7 @@ static void LCATApplyIconDecoration(UIImageView *iconView,
         _titleLabel = [UILabel new];
         _titleLabel.textAlignment = NSTextAlignmentCenter;
         _titleLabel.lineBreakMode = NSLineBreakByTruncatingTail;
+        _titleLabel.allowsDefaultTighteningForTruncation = YES;
         _titleLabel.numberOfLines = 1;
         [self.contentView addSubview:_titleLabel];
 
@@ -166,23 +280,26 @@ static void LCATApplyIconDecoration(UIImageView *iconView,
     self.cachedShowName = settings.showAppNames;
     self.iconView.image = icon ?: [UIImage systemImageNamed:@"app.fill"];
     self.titleLabel.text = gameConfig.customDisplayName.length ? gameConfig.customDisplayName : entry.originalName;
-    self.titleLabel.font = [[LCATFontManager shared] fontOfSize:settings.fontSize weight:UIFontWeightMedium];
+    self.titleLabel.font = [[LCATFontManager shared] fontOfSize:MIN(12.5, MAX(10.5, settings.fontSize - 1.0)) weight:UIFontWeightMedium];
     self.titleLabel.textColor = [settings resolvedTextColor];
     self.titleLabel.hidden = !settings.showAppNames;
-    self.titleLabel.layer.shadowColor = (settings.activePreset.isDark ? UIColor.blackColor : UIColor.whiteColor).CGColor;
-    self.titleLabel.layer.shadowRadius = 3.0;
-    self.titleLabel.layer.shadowOffset = CGSizeMake(0, 1);
-    self.titleLabel.layer.shadowOpacity = 0.55;
+    self.titleLabel.layer.shadowColor = (settings.activePreset.isDark ? UIColor.blackColor : [UIColor colorWithWhite:1.0 alpha:0.95]).CGColor;
+    self.titleLabel.layer.shadowRadius = 2.5;
+    self.titleLabel.layer.shadowOffset = CGSizeMake(0, 0.8);
+    self.titleLabel.layer.shadowOpacity = 0.72;
 
     self.jitBadge.hidden = !(settings.showJITBadge && entry.isJITNeeded);
     self.lockBadge.hidden = !entry.isLocked;
 
-    CGFloat maxSz = MIN(self.bounds.size.width - 8.0, self.cachedIconSize);
+    CGFloat maxSz = MIN(self.bounds.size.width > 10 ? self.bounds.size.width - 8.0 : self.cachedIconSize, self.cachedIconSize);
     LCATApplyIconDecoration(self.iconView, self.iconShadowWrap, MAX(40.0, maxSz), settings, accent);
     [self setNeedsLayout];
 }
 
 - (void)updateIconImage:(UIImage *)icon { self.iconView.image = icon; }
+
+- (UIView *)contextMenuPreviewTargetView { return self.iconView; }
+- (CGFloat)contextMenuPreviewCornerRadius { return self.iconView.layer.cornerRadius; }
 
 - (void)layoutSubviews {
     [super layoutSubviews];
@@ -190,9 +307,9 @@ static void LCATApplyIconDecoration(UIImageView *iconView,
     CGFloat sz = MAX(40.0, MIN(w - 8.0, self.cachedIconSize > 0 ? self.cachedIconSize : 60.0));
     self.iconShadowWrap.frame = CGRectMake((w - sz) * 0.5, 4.0, sz, sz);
     self.iconView.frame = self.iconShadowWrap.bounds;
-    self.jitBadge.frame = CGRectMake(CGRectGetMaxX(self.iconShadowWrap.frame) - 24, 2, 26, 14);
+    self.jitBadge.frame = CGRectMake(CGRectGetMaxX(self.iconShadowWrap.frame) - 22, 1, 26, 14);
     self.lockBadge.frame = CGRectMake(CGRectGetMaxX(self.iconShadowWrap.frame) - 18, CGRectGetMaxY(self.iconShadowWrap.frame) - 18, 18, 18);
-    self.titleLabel.frame = CGRectMake(2, CGRectGetMaxY(self.iconShadowWrap.frame) + 6, w - 4, 18);
+    self.titleLabel.frame = CGRectMake(-2, CGRectGetMaxY(self.iconShadowWrap.frame) + 5.0, w + 4, 16);
 }
 
 @end
@@ -336,6 +453,9 @@ static void LCATApplyIconDecoration(UIImageView *iconView,
     }
 }
 
+- (UIView *)contextMenuPreviewTargetView { return self.glassCard; }
+- (CGFloat)contextMenuPreviewCornerRadius { return self.glassCard.cornerRadius; }
+
 - (void)layoutSubviews {
     [super layoutSubviews];
     self.glassCard.frame = self.contentView.bounds;
@@ -478,6 +598,9 @@ static void LCATApplyIconDecoration(UIImageView *iconView,
     if (cover) { self.coverImageView.image = cover; self.coverImageView.alpha = 0.98; }
 }
 
+- (UIView *)contextMenuPreviewTargetView { return self.glassCard; }
+- (CGFloat)contextMenuPreviewCornerRadius { return self.glassCard.cornerRadius; }
+
 - (void)layoutSubviews {
     [super layoutSubviews];
     self.glassCard.frame = self.contentView.bounds;
@@ -602,6 +725,9 @@ static void LCATApplyIconDecoration(UIImageView *iconView,
     if (cover) { self.posterImageView.image = cover; self.posterImageView.alpha = 1.0; }
 }
 
+- (UIView *)contextMenuPreviewTargetView { return self.glassCard; }
+- (CGFloat)contextMenuPreviewCornerRadius { return self.glassCard.cornerRadius; }
+
 - (void)layoutSubviews {
     [super layoutSubviews];
     self.glassCard.frame = self.contentView.bounds;
@@ -667,6 +793,9 @@ static void LCATApplyIconDecoration(UIImageView *iconView,
 }
 
 - (void)updateIconImage:(UIImage *)icon { self.iconView.image = icon; }
+
+- (UIView *)contextMenuPreviewTargetView { return self.iconView; }
+- (CGFloat)contextMenuPreviewCornerRadius { return self.iconView.layer.cornerRadius; }
 
 - (void)layoutSubviews {
     [super layoutSubviews];

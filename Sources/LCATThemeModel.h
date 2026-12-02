@@ -233,6 +233,7 @@ typedef NS_ENUM(NSInteger, LCATDecorMotif) {
 @property (nonatomic) BOOL openDetailOnTap;
 @property (nonatomic) BOOL gameControllerEnabled;
 @property (nonatomic) BOOL showMiniBGMController;
+@property (nonatomic) BOOL desktopDockEnabled;
 
 // Computed resolved styling
 - (LCATThemePreset *)activePreset;
