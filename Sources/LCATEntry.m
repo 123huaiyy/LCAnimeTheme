@@ -161,10 +161,13 @@ static void LCAnimeThemeInitialize(void) {
                 }
             }];
             [nc addObserverForName:UIApplicationDidEnterBackgroundNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
+                // Stop all animations, particles, video, gyro & BGM cleanly, but keep static wallpaper/mascot
+                // rendered so iOS App Switcher snapshots preserve Kaname Rāna. Full texture purge still runs
+                // immediately on game launch, multitask guest entry, and system memory warnings!
                 for (LCATLauncherViewController *vc in LCATActiveLaunchers) {
-                    [vc suspendForBackgroundOrMultitask:YES];
+                    [vc suspendForBackgroundOrMultitask:NO];
                 }
-                [[LCATPageBeautifier shared] suspendAndPurgeTextures:YES];
+                [[LCATPageBeautifier shared] suspendAndPurgeTextures:NO];
             }];
             [nc addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
                 LCATDiscoveryTick();
