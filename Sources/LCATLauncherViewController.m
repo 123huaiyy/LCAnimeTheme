@@ -1655,7 +1655,8 @@ static void LCATCollectNativeSearchFields(UIView *view, UIView *skip, NSMutableA
 }
 
 - (nullable UITargetedPreview *)targetedContextPreviewForConfiguration:(UIContextMenuConfiguration *)configuration {
-    NSString *key = [configuration.identifier isKindOfClass:NSString.class] ? (NSString *)configuration.identifier : nil;
+    id rawId = configuration.identifier;
+    NSString *key = [rawId isKindOfClass:NSString.class] ? (NSString *)rawId : nil;
     if (key.length == 0) return nil;
     for (UICollectionViewCell *c in self.collectionView.visibleCells) {
         if ([c isKindOfClass:LCATBaseAppCell.class] && [((LCATBaseAppCell *)c).representedKey isEqualToString:key]) {
