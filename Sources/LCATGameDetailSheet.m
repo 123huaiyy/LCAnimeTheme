@@ -396,10 +396,22 @@
 - (void)utilityActionTapped:(UIButton *)btn {
     LCATHapticSelection();
     switch (btn.tag) {
-        case 1: [self dismissViewControllerAnimated:YES completion:^{ if (self.onQuickIcon) self.onQuickIcon(); }]; break;
-        case 2: [self dismissViewControllerAnimated:YES completion:^{ if (self.onQuickRename) self.onQuickRename(); }]; break;
-        case 3: [self dismissViewControllerAnimated:YES completion:^{ if (self.onEditAppear) self.onEditAppear(); }]; break;
-        case 4: [self dismissViewControllerAnimated:YES completion:^{ if (self.onPickCategory) self.onPickCategory(); }]; break;
+        case 1: {
+            [self dismissViewControllerAnimated:YES completion:^{ if (self.onQuickIcon) self.onQuickIcon(); }];
+            break;
+        }
+        case 2: {
+            [self dismissViewControllerAnimated:YES completion:^{ if (self.onQuickRename) self.onQuickRename(); }];
+            break;
+        }
+        case 3: {
+            [self dismissViewControllerAnimated:YES completion:^{ if (self.onEditAppear) self.onEditAppear(); }];
+            break;
+        }
+        case 4: {
+            [self dismissViewControllerAnimated:YES completion:^{ if (self.onPickCategory) self.onPickCategory(); }];
+            break;
+        }
         case 5: {
             [LCATHostBridge openDataFolderForEntry:self.entry containerUUID:nil completion:^(BOOL opened, NSString * _Nullable msg, NSString * _Nullable path) {
                 if (!opened) [self showFolderFallbackTitle:@"数据文件夹" message:msg path:path];

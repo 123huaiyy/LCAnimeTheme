@@ -118,8 +118,9 @@ UIColor * _Nullable LCATExtractDominantColorForImage(UIImage * _Nullable image, 
         UIColor *hit = [LCATDominantColorCache() objectForKey:cacheKey];
         if (hit) return hit;
     }
-    const size_t dim = 16;
-    uint8_t pixels[dim * dim * 4];
+    enum { kSampleDim = 16 };
+    const size_t dim = kSampleDim;
+    uint8_t pixels[kSampleDim * kSampleDim * 4];
     memset(pixels, 0, sizeof(pixels));
     CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
     CGContextRef ctx = CGBitmapContextCreate(pixels, dim, dim, 8, dim * 4, cs, kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
