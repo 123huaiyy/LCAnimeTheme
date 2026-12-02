@@ -1692,8 +1692,61 @@ static void LCATCollectNativeSearchFields(UIView *view, UIView *skip, NSMutableA
 
     UIMenu *orgGroup = [UIMenu menuWithTitle:@"" image:nil identifier:nil options:UIMenuOptionsDisplayInline children:orgItems];
 
-    // Group 3: Containers & Files
+    // Group 3: Tweak Folder, JIT Toggle, Containers & Files
     NSMutableArray<UIMenuElement *> *fileItems = [NSMutableArray array];
+
+    // Direct Tweak Folder selector (no need to switch back to native list!)
+    NSArray<NSString *> *tweakFolders = [LCATHostBridge availableTweakFolders];
+    NSMutableArray<UIAction *> *tweakActions = [NSMutableArray array];
+    UIAction *noneTweak = [UIAction actionWithTitle:@"None（不使用单游戏模块）"
+                                              image:[UIImage systemImageNamed:@"nosign"]
+                                         identifier:nil
+                                            handler:^(UIAction *a) {
+        NSError *err = nil;
+        if ([LCATHostBridge setEntry:entry tweakFolder:nil error:&err]) {
+            [weakSelf refreshApps];
+            [LCATToastBannerView showInView:weakSelf.view symbolName:@"wrench" message:@"已设为不使用模块文件夹"];
+        }
+    }];
+    noneTweak.state = (entry.tweakFolder.length == 0) ? UIMenuElementStateOn : UIMenuElementStateOff;
+    [tweakActions addObject:noneTweak];
+    for (NSString *tf in tweakFolders) {
+        UIAction *ta = [UIAction actionWithTitle:tf
+                                           image:[UIImage systemImageNamed:@"wrench.and.screwdriver"]
+                                      identifier:nil
+                                         handler:^(UIAction *a) {
+            NSError *err = nil;
+            if ([LCATHostBridge setEntry:entry tweakFolder:tf error:&err]) {
+                [weakSelf refreshApps];
+                [LCATToastBannerView showInView:weakSelf.view symbolName:@"wrench.and.screwdriver.fill" message:[NSString stringWithFormat:@"模块文件夹已设为「%@」", tf]];
+            }
+        }];
+        ta.state = [tf isEqualToString:entry.tweakFolder] ? UIMenuElementStateOn : UIMenuElementStateOff;
+        [tweakActions addObject:ta];
+    }
+    NSString *tfMenuTitle = entry.tweakFolder.length ? [NSString stringWithFormat:@"模块文件夹：%@", entry.tweakFolder] : @"配置模块文件夹 (None)";
+    [fileItems addObject:[UIMenu menuWithTitle:tfMenuTitle
+                                         image:[UIImage systemImageNamed:@"wrench.and.screwdriver"]
+                                    identifier:nil
+                                       options:0
+                                      children:tweakActions]];
+
+    // Direct default JIT toggle
+    UIAction *jitToggle = [UIAction actionWithTitle:entry.isJITNeeded ? @"默认带 JIT 启动：已开启" : @"默认带 JIT 启动：已关闭"
+                                              image:[UIImage systemImageNamed:entry.isJITNeeded ? @"bolt.fill" : @"bolt.slash"]
+                                         identifier:nil
+                                            handler:^(UIAction *a) {
+        NSError *err = nil;
+        BOOL nextJIT = !entry.isJITNeeded;
+        if ([LCATHostBridge setEntry:entry jitNeeded:nextJIT error:&err]) {
+            [weakSelf refreshApps];
+            [LCATToastBannerView showInView:weakSelf.view
+                                 symbolName:nextJIT ? @"bolt.fill" : @"bolt.slash"
+                                    message:nextJIT ? [NSString stringWithFormat:@"已为「%@」开启默认 JIT", title] : [NSString stringWithFormat:@"已关闭「%@」默认 JIT", title]];
+        }
+    }];
+    [fileItems addObject:jitToggle];
+
     if (entry.containers.count > 1) {
         NSMutableArray<UIAction *> *cActs = [NSMutableArray array];
         for (NSDictionary *c in entry.containers) {

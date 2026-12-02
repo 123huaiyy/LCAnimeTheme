@@ -11,6 +11,7 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, copy) NSString *bundleId;
 @property (nonatomic, copy, nullable) NSString *version;
 @property (nonatomic, copy, nullable) NSString *dataUUID;
+@property (nonatomic, copy, nullable) NSString *tweakFolder;
 @property (nonatomic, copy) NSArray<NSDictionary *> *containers;
 @property (nonatomic, copy, nullable) NSString *remark;
 @property (nonatomic, strong, nullable) NSDate *lastLaunched;
@@ -60,8 +61,11 @@ NS_ASSUME_NONNULL_BEGIN
          completion:(nullable void (^)(BOOL accepted, NSString * _Nullable errorMessage))completion;
 + (void)launchBuiltInSideStoreWithCompletion:(nullable void (^)(BOOL accepted, NSString * _Nullable errorMessage))completion;
 
-// App visibility / uninstall / sort mirroring (safe wrappers)
+// App visibility / tweak folder / JIT / uninstall / sort mirroring (safe wrappers)
 + (BOOL)setEntry:(LCATAppEntry *)entry hidden:(BOOL)hidden error:(NSError * _Nullable * _Nullable)error;
++ (BOOL)setEntry:(LCATAppEntry *)entry tweakFolder:(nullable NSString *)tweakFolder error:(NSError * _Nullable * _Nullable)error;
++ (BOOL)setEntry:(LCATAppEntry *)entry jitNeeded:(BOOL)jitNeeded error:(NSError * _Nullable * _Nullable)error;
++ (NSArray<NSString *> *)availableTweakFolders;
 + (BOOL)uninstallEntry:(LCATAppEntry *)entry deleteContainers:(BOOL)deleteContainers error:(NSError * _Nullable * _Nullable)error;
 + (void)syncCustomSortOrderToLiveContainerIfEnabled:(NSArray<LCATAppEntry *> *)orderedEntries;
 

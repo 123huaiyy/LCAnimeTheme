@@ -222,6 +222,7 @@ static NSString *LCATSafeString(id val) {
 
             entry.version = LCATSafeString(info[@"CFBundleShortVersionString"]) ?: LCATSafeString(info[@"CFBundleVersion"]);
             entry.dataUUID = LCATSafeString(meta[@"LCDataUUID"]);
+            entry.tweakFolder = LCATSafeString(meta[@"LCTweakFolder"]);
             entry.remark = LCATSafeString(meta[@"remark"]);
             if ([meta[@"lastLaunched"] isKindOfClass:NSDate.class]) {
                 entry.lastLaunched = meta[@"lastLaunched"];
@@ -411,6 +412,63 @@ static NSString *LCATSafeString(id val) {
     NSData *data = [NSPropertyListSerialization dataWithPropertyList:meta format:NSPropertyListBinaryFormat_v1_0 options:0 error:error];
     if (!data) return NO;
     return [data writeToURL:metaURL options:NSDataWritingAtomic error:error];
+}
+
++ (BOOL)setEntry:(LCATAppEntry *)entry tweakFolder:(nullable NSString *)tweakFolder error:(NSError **)error {
+    if (!entry.bundleURL) return NO;
+    NSURL *metaURL = [entry.bundleURL URLByAppendingPathComponent:@"LCAppInfo.plist"];
+    NSMutableDictionary *meta = [[NSDictionary dictionaryWithContentsOfURL:metaURL] mutableCopy] ?: [NSMutableDictionary dictionary];
+    if (tweakFolder.length > 0) {
+        meta[@"LCTweakFolder"] = tweakFolder;
+    } else {
+        [meta removeObjectForKey:@"LCTweakFolder"];
+    }
+    NSData *data = [NSPropertyListSerialization dataWithPropertyList:meta format:NSPropertyListBinaryFormat_v1_0 options:0 error:error];
+    if (!data) return NO;
+    BOOL ok = [data writeToURL:metaURL options:NSDataWritingAtomic error:error];
+    if (ok) entry.tweakFolder = tweakFolder.length > 0 ? tweakFolder : nil;
+    return ok;
+}
+
++ (BOOL)setEntry:(LCATAppEntry *)entry jitNeeded:(BOOL)jitNeeded error:(NSError **)error {
+    if (!entry.bundleURL) return NO;
+    NSURL *metaURL = [entry.bundleURL URLByAppendingPathComponent:@"LCAppInfo.plist"];
+    NSMutableDictionary *meta = [[NSDictionary dictionaryWithContentsOfURL:metaURL] mutableCopy] ?: [NSMutableDictionary dictionary];
+    meta[@"isJITNeeded"] = @(jitNeeded);
+    NSData *data = [NSPropertyListSerialization dataWithPropertyList:meta format:NSPropertyListBinaryFormat_v1_0 options:0 error:error];
+    if (!data) return NO;
+    BOOL ok = [data writeToURL:metaURL options:NSDataWritingAtomic error:error];
+    if (ok) entry.isJITNeeded = jitNeeded;
+    return ok;
+}
+
++ (NSArray<NSString *> *)availableTweakFolders {
+    NSFileManager *fm = NSFileManager.defaultManager;
+    NSMutableOrderedSet<NSString *> *folders = [NSMutableOrderedSet orderedSet];
+    NSMutableArray<NSURL *> *tweakRoots = [NSMutableArray array];
+    NSURL *docs = [fm URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].lastObject;
+    if (docs) [tweakRoots addObject:[docs URLByAppendingPathComponent:@"Tweaks"]];
+    NSURL *groupURL = LCATSendId(NSClassFromString(@"LCSharedUtils"), @"appGroupPath");
+    if (![groupURL isKindOfClass:NSURL.class]) {
+        NSString *groupStr = LCATSafeString(LCATSendId(NSUserDefaults.class, @"lcAppGroupPath"));
+        if (groupStr.length > 0) groupURL = [NSURL fileURLWithPath:groupStr];
+    }
+    if (groupURL) [tweakRoots addObject:[groupURL URLByAppendingPathComponent:@"LiveContainer/Tweaks"]];
+
+    for (NSURL *root in tweakRoots) {
+        NSArray<NSURL *> *items = [fm contentsOfDirectoryAtURL:root
+                                    includingPropertiesForKeys:@[NSURLIsDirectoryKey]
+                                                       options:NSDirectoryEnumerationSkipsHiddenFiles
+                                                         error:nil];
+        for (NSURL *u in items) {
+            NSNumber *isDir = nil;
+            [u getResourceValue:&isDir forKey:NSURLIsDirectoryKey error:nil];
+            if (isDir.boolValue && u.lastPathComponent.length > 0) {
+                [folders addObject:u.lastPathComponent];
+            }
+        }
+    }
+    return [folders.array sortedArrayUsingSelector:@selector(localizedStandardCompare:)];
 }
 
 + (BOOL)uninstallEntry:(LCATAppEntry *)entry deleteContainers:(BOOL)deleteContainers error:(NSError **)error {
