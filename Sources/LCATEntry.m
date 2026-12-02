@@ -1,10 +1,13 @@
 // LCAnimeTheme entry point: strict host-only guard, zero method swizzling,
+// Frame-0 pre-commit synchronous mounting + dlopen-time wallpaper/mascot prewarm,
 // full compatibility with LiveContainer, Live2/3, SideStore, LCFloatingMenu, LCQuickLaunch, and iOS 15-27.
 #import <UIKit/UIKit.h>
+#import <CoreFoundation/CoreFoundation.h>
 #import <objc/runtime.h>
 #import "LCATCommon.h"
 #import "LCATHostBridge.h"
 #import "LCATThemeModel.h"
+#import "LCATBackgroundEngine.h"
 #import "LCATLauncherViewController.h"
 #import "LCATAudioAndMascot.h"
 #import "LCATPageBeautifier.h"
@@ -13,6 +16,15 @@ static const void *kLCATOverlayAssocKey = &kLCATOverlayAssocKey;
 static NSHashTable<LCATLauncherViewController *> *LCATActiveLaunchers = nil;
 static CFTimeInterval LCATBootTimestamp = 0;
 static BOOL LCATMultitaskSuspended = NO;
+static CFRunLoopObserverRef LCATPreCommitObserver = NULL;
+
+static void LCATStopPreCommitObserverIfNeeded(void) {
+    if (LCATPreCommitObserver) {
+        CFRunLoopRemoveObserver(CFRunLoopGetMain(), LCATPreCommitObserver, kCFRunLoopCommonModes);
+        CFRelease(LCATPreCommitObserver);
+        LCATPreCommitObserver = NULL;
+    }
+}
 
 static UIViewController *LCATFindMyAppsHostController(UIViewController *vc) {
     if (!vc || !vc.isViewLoaded || !vc.view.window || vc.view.hidden) return nil;
@@ -28,7 +40,12 @@ static UIViewController *LCATFindMyAppsHostController(UIViewController *vc) {
         if (![clsName containsString:@"HostingController"]) return nil;
         NSString *title = top.navigationItem.title ?: nav.navigationBar.topItem.title;
         NSString *expectedTitle = [LCATHostBridge localizedMyAppsTitle];
-        BOOL titleOK = (title.length == 0 || [title isEqualToString:expectedTitle] || [title isEqualToString:@"My Apps"] || [title isEqualToString:@"我的应用"]);
+        BOOL titleOK = (title.length == 0 ||
+                        [title isEqualToString:expectedTitle] ||
+                        [title isEqualToString:@"App"] ||
+                        [title isEqualToString:@"Apps"] ||
+                        [title isEqualToString:@"My Apps"] ||
+                        [title isEqualToString:@"我的应用"]);
         return titleOK ? top : nil;
     }
     for (UIViewController *child in vc.childViewControllers) {
@@ -73,6 +90,7 @@ static void LCATDiscoveryTick(void) {
 
             launcher = [LCATLauncherViewController new];
             [host addChildViewController:launcher];
+            launcher.view.frame = host.view.bounds;
             launcher.view.translatesAutoresizingMaskIntoConstraints = NO;
             [host.view addSubview:launcher.view];
             [NSLayoutConstraint activateConstraints:@[
@@ -82,9 +100,14 @@ static void LCATDiscoveryTick(void) {
                 [launcher.view.bottomAnchor constraintEqualToAnchor:host.view.bottomAnchor]
             ]];
             [launcher didMoveToParentViewController:host];
+            // Synchronously flush Frame-0 layout BEFORE Core Animation commits the first frame to display!
+            [host.view layoutIfNeeded];
+            [launcher.view layoutIfNeeded];
+
             objc_setAssociatedObject(host, kLCATOverlayAssocKey, launcher, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
             [LCATActiveLaunchers addObject:launcher];
             [visibleLaunchers addObject:launcher];
+            LCATStopPreCommitObserverIfNeeded();
             LCATLog(@"Mounted LCAnimeTheme on LiveContainer host after %.0f ms (LC=%@, secondary=%d)",
                     (CFAbsoluteTimeGetCurrent() - LCATBootTimestamp) * 1000.0,
                     [LCATHostBridge detectedLiveContainerVersion],
@@ -100,6 +123,7 @@ static void LCATDiscoveryTick(void) {
             [vc suspendForBackgroundOrMultitask:YES];
         }
         [[LCATPageBeautifier shared] suspendAndPurgeTextures:YES];
+        LCATPurgePrewarmedImages();
     } else if (!multitaskGuestOnScreen && LCATMultitaskSuspended) {
         LCATMultitaskSuspended = NO;
         [[LCATPageBeautifier shared] resumeIfNeeded];
@@ -125,6 +149,26 @@ static void LCATDiscoveryTick(void) {
     }
 }
 
+static void LCATPrewarmColdLaunchMedia(void) {
+    // Runs concurrently right at dlopen time (BEFORE UIApplicationMain starts!) so wallpaper & mascot
+    // finish decoding while LiveContainerSwiftUIApp.init() scans installed apps — ready synchronously on Frame 0!
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        @autoreleasepool {
+            LCATSettingsStore *s = [LCATSettingsStore shared];
+            if (s.layoutMode == LCATLayoutModeNativeList) return;
+            NSString *bgRel = s.portraitBackgroundPath ?: s.landscapeBackgroundPath;
+            if (bgRel.length > 0 && LCATIsSafeRelativePath(bgRel)) {
+                NSString *bgFull = [LCATSubdirectory(@"Backgrounds") stringByAppendingPathComponent:bgRel];
+                LCATPrewarmImageAtPath(bgFull, 1920.0);
+            }
+            if (s.mascotEnabled && s.mascotImagePath.length > 0 && LCATIsSafeRelativePath(s.mascotImagePath)) {
+                NSString *mFull = [LCATSubdirectory(@"Mascot") stringByAppendingPathComponent:s.mascotImagePath];
+                LCATPrewarmImageAtPath(mFull, 900.0);
+            }
+        }
+    });
+}
+
 __attribute__((constructor))
 static void LCAnimeThemeInitialize(void) {
     @autoreleasepool {
@@ -132,29 +176,54 @@ static void LCAnimeThemeInitialize(void) {
         if (![LCATHostBridge isLiveContainerHostUI]) {
             return;
         }
+        LCATBootTimestamp = CFAbsoluteTimeGetCurrent();
+        // Start decoding wallpaper & mascot immediately while LiveContainer is booting!
+        LCATPrewarmColdLaunchMedia();
+
         dispatch_async(dispatch_get_main_queue(), ^{
-            LCATBootTimestamp = CFAbsoluteTimeGetCurrent();
             LCATActiveLaunchers = [NSHashTable weakObjectsHashTable];
-            (void)[LCATSettingsStore shared]; // pre-load settings
+            (void)[LCATSettingsStore shared];
 
             LCATLog(@"Host gate passed: %@ v%@ (%@) on LiveContainer %@; zero method swizzling",
                     LCATLoadedDylibName(), LCAT_VERSION, LCAT_BUILD_COMMIT, [LCATHostBridge detectedLiveContainerVersion]);
 
-            // Steady lightweight discovery timer (0.12s) + fast 30ms startup burst for first 1.2s
+            // Pre-commit CFRunLoopObserver (order 0 < CoreAnimation's 2000000 commit order):
+            // Intercepts the exact runloop turn SwiftUI creates LCAppListView and mounts LCAnimeTheme
+            // BEFORE Frame 0 is ever pushed to the GPU, then self-removes immediately!
+            LCATPreCommitObserver = CFRunLoopObserverCreateWithHandler(
+                kCFAllocatorDefault,
+                kCFRunLoopBeforeWaiting,
+                true,
+                0,
+                ^(CFRunLoopObserverRef observer, CFRunLoopActivity activity) {
+                    LCATDiscoveryTick();
+                    if (LCATActiveLaunchers.count > 0 || (CFAbsoluteTimeGetCurrent() - LCATBootTimestamp) > 2.5) {
+                        LCATStopPreCommitObserverIfNeeded();
+                    }
+                });
+            if (LCATPreCommitObserver) {
+                CFRunLoopAddObserver(CFRunLoopGetMain(), LCATPreCommitObserver, kCFRunLoopCommonModes);
+            }
+
+            // Steady lightweight discovery timer (0.12s) for tab switches & pushed pages
             NSTimer *steady = [NSTimer scheduledTimerWithTimeInterval:0.12 repeats:YES block:^(NSTimer *t) {
                 LCATDiscoveryTick();
             }];
             steady.tolerance = 0.04;
 
             LCATDiscoveryTick();
-            [NSTimer scheduledTimerWithTimeInterval:0.03 repeats:YES block:^(NSTimer *burst) {
-                LCATDiscoveryTick();
-                if (CFAbsoluteTimeGetCurrent() - LCATBootTimestamp > 1.2) {
-                    [burst invalidate];
-                }
-            }];
 
             NSNotificationCenter *nc = NSNotificationCenter.defaultCenter;
+            // Synchronous Frame-0 window visibility hooks
+            [nc addObserverForName:UIWindowDidBecomeVisibleNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
+                LCATDiscoveryTick();
+            }];
+            [nc addObserverForName:UIWindowDidBecomeKeyNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
+                LCATDiscoveryTick();
+            }];
+            [nc addObserverForName:UISceneDidActivateNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
+                LCATDiscoveryTick();
+            }];
             [nc addObserverForName:UIApplicationWillResignActiveNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
                 for (LCATLauncherViewController *vc in LCATActiveLaunchers) {
                     [vc suspendForBackgroundOrMultitask:NO];
@@ -184,9 +253,11 @@ static void LCAnimeThemeInitialize(void) {
                     [vc handleMemoryWarningCleanup];
                 }
                 [[LCATPageBeautifier shared] suspendAndPurgeTextures:YES];
+                LCATPurgePrewarmedImages();
             }];
             [nc addObserverForName:LCATPrepareForGameLaunchNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
                 [[LCATPageBeautifier shared] suspendAndPurgeTextures:YES];
+                LCATPurgePrewarmedImages();
             }];
             [nc addObserverForName:NSProcessInfoPowerStateDidChangeNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
                 [NSNotificationCenter.defaultCenter postNotificationName:LCATSettingsDidChangeNotification object:[LCATSettingsStore shared]];

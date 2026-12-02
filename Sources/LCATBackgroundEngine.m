@@ -73,6 +73,74 @@ static UIImage *LCATDecodeDownsampledImageSync(NSString *filePath, CGFloat maxPi
     return img;
 }
 
+static NSMutableDictionary<NSString *, UIImage *> *LCATPrewarmCache = nil;
+static NSMutableDictionary<NSString *, dispatch_group_t> *LCATPrewarmGroups = nil;
+static dispatch_queue_t LCATPrewarmLockQueue(void) {
+    static dispatch_queue_t q;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        q = dispatch_queue_create("com.lcanimetheme.prewarm.lock", DISPATCH_QUEUE_SERIAL);
+        LCATPrewarmCache = [NSMutableDictionary dictionary];
+        LCATPrewarmGroups = [NSMutableDictionary dictionary];
+    });
+    return q;
+}
+
+void LCATPrewarmImageAtPath(NSString *filePath, CGFloat maxPixelDimension) {
+    if (filePath.length == 0) return;
+    NSString *ext = filePath.pathExtension.lowercaseString;
+    if ([ext isEqualToString:@"mp4"] || [ext isEqualToString:@"mov"] || [ext isEqualToString:@"m4v"]) return;
+    if (![NSFileManager.defaultManager fileExistsAtPath:filePath]) return;
+
+    NSString *key = [filePath copy];
+    __block dispatch_group_t grp = nil;
+    dispatch_sync(LCATPrewarmLockQueue(), ^{
+        if (LCATPrewarmCache[key] || LCATPrewarmGroups[key]) return;
+        grp = dispatch_group_create();
+        dispatch_group_enter(grp);
+        LCATPrewarmGroups[key] = grp;
+    });
+    if (!grp) return;
+
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        UIImage *img = LCATDecodeDownsampledImageSync(key, maxPixelDimension);
+        dispatch_sync(LCATPrewarmLockQueue(), ^{
+            if (img) LCATPrewarmCache[key] = img;
+            [LCATPrewarmGroups removeObjectForKey:key];
+        });
+        dispatch_group_leave(grp);
+    });
+}
+
+UIImage * _Nullable LCATConsumePrewarmedImageAtPath(NSString *filePath, NSTimeInterval maxWaitSeconds) {
+    if (filePath.length == 0) return nil;
+    __block UIImage *hit = nil;
+    __block dispatch_group_t pending = nil;
+    dispatch_sync(LCATPrewarmLockQueue(), ^{
+        hit = LCATPrewarmCache[filePath];
+        if (hit) {
+            [LCATPrewarmCache removeObjectForKey:filePath];
+        } else {
+            pending = LCATPrewarmGroups[filePath];
+        }
+    });
+    if (hit) return hit;
+    if (pending && maxWaitSeconds > 0.001) {
+        dispatch_group_wait(pending, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(maxWaitSeconds * NSEC_PER_SEC)));
+        dispatch_sync(LCATPrewarmLockQueue(), ^{
+            hit = LCATPrewarmCache[filePath];
+            if (hit) [LCATPrewarmCache removeObjectForKey:filePath];
+        });
+    }
+    return hit;
+}
+
+void LCATPurgePrewarmedImages(void) {
+    dispatch_async(LCATPrewarmLockQueue(), ^{
+        [LCATPrewarmCache removeAllObjects];
+    });
+}
+
 void LCATLoadDownsampledImageAsync(NSString *filePath, CGFloat maxPixelDimension, void (^completion)(UIImage * _Nullable)) {
     if (!completion) return;
     if (filePath.length == 0) {
@@ -456,6 +524,11 @@ static UIImage *LCATCreateParticleSprite(LCATParticleType type, UIColor *primary
 
     [self teardownVideoPlayer];
     NSUInteger gen = ++self.decodeGeneration;
+    UIImage *prewarmed = LCATConsumePrewarmedImageAtPath(path, animated ? 0.0 : 0.05);
+    if (prewarmed) {
+        self.imageView.image = prewarmed;
+        return;
+    }
     CGFloat screenMaxPx = MAX(UIScreen.mainScreen.bounds.size.width, UIScreen.mainScreen.bounds.size.height) * UIScreen.mainScreen.scale;
     CGFloat capPx = MIN(2200.0, MAX(1200.0, screenMaxPx));
     __weak typeof(self) weakSelf = self;

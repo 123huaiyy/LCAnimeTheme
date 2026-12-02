@@ -8,6 +8,11 @@ FOUNDATION_EXPORT void LCATLoadDownsampledImageAsync(NSString *filePath,
                                                      CGFloat maxPixelDimension,
                                                      void (^completion)(UIImage * _Nullable image));
 
+// Cold-launch Frame-0 prewarm cache (starts decoding at dlopen time before UIApplicationMain).
+FOUNDATION_EXPORT void LCATPrewarmImageAtPath(NSString *filePath, CGFloat maxPixelDimension);
+FOUNDATION_EXPORT UIImage * _Nullable LCATConsumePrewarmedImageAtPath(NSString *filePath, NSTimeInterval maxWaitSeconds);
+FOUNDATION_EXPORT void LCATPurgePrewarmedImages(void);
+
 // Full-bleed wallpaper & particle engine (static PNG/JPEG/HEIC, animated GIF, looping MP4,
 // portrait/landscape independent media, blur/brightness/opacity/zoom/offset/crop, parallax,
 // per-game crossfade override, and instant zero-leak teardown on game launch / background).

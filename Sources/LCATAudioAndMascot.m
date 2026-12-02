@@ -523,14 +523,20 @@ NSString *const LCATBGMStateDidChangeNotification = @"LCATBGMStateDidChangeNotif
     }
 
     if (fullImg) {
-        NSUInteger gen = ++self.loadGeneration;
-        __weak typeof(self) weakSelf = self;
-        LCATLoadDownsampledImageAsync(fullImg, 900.0, ^(UIImage * _Nullable img) {
-            __strong typeof(weakSelf) strongSelf = weakSelf;
-            if (!strongSelf || strongSelf.loadGeneration != gen || strongSelf.suspended) return;
-            strongSelf.spriteImageView.image = img ?: LCATRanaAvatarIcon();
-            [strongSelf layoutMascotGeometry];
-        });
+        UIImage *prewarmed = LCATConsumePrewarmedImageAtPath(fullImg, 0.035);
+        if (prewarmed) {
+            self.spriteImageView.image = prewarmed;
+            [self layoutMascotGeometry];
+        } else {
+            NSUInteger gen = ++self.loadGeneration;
+            __weak typeof(self) weakSelf = self;
+            LCATLoadDownsampledImageAsync(fullImg, 900.0, ^(UIImage * _Nullable img) {
+                __strong typeof(weakSelf) strongSelf = weakSelf;
+                if (!strongSelf || strongSelf.loadGeneration != gen || strongSelf.suspended) return;
+                strongSelf.spriteImageView.image = img ?: LCATRanaAvatarIcon();
+                [strongSelf layoutMascotGeometry];
+            });
+        }
     } else {
         // Fallback crisp embedded Kaname Rāna emblem if user enables mascot before picking custom PNG
         self.spriteImageView.image = LCATRanaAvatarIcon();

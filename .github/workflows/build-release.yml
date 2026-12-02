@@ -53,12 +53,15 @@ jobs:
 
           LiveContainer 二次元液态玻璃全局美化模块（独立 \`.dylib\`，无需修改 IPA）。
 
-          ### 本次修复内容 (${TAG})
-          - **修复切后台多任务卡片里要乐奈壁纸与看板娘消失**：切后台时停止全部粒子、动画、陀螺仪、视频与音乐（零后台消耗），但保留静态壁纸与看板娘渲染画面供 iOS 截取多任务卡片快照，返回前台也无闪白重载
-          - **游戏性能保障不变**：启动游戏前、多任务运行游戏期间及系统内存警告时仍 100% 彻底释放全部大图纹理与缓存
+          ### 本次优化内容 (${TAG} · 第 0 帧直出消除冷启动闪烁)
+          - **消除首次打开闪现原版列表的问题**：
+            - 在 \`dlopen\` 注入阶段（早于 \`UIApplicationMain\`）抢跑并行预解码壁纸与要乐奈看板娘，首帧挂载时同步直出、无渐显闪烁
+            - 新增主 RunLoop 提交前观察者（\`kCFRunLoopBeforeWaiting\`, order \`0\`，严格早于 Core Animation 提交）与 \`UIWindowDidBecomeVisible\` 同步钩子，在原版列表尚未画出第 0 帧前即完成主题层挂载与全屏 \`layoutIfNeeded\`，挂载完成后立即自动卸载观察者（零常驻开销）
+            - 同时完善中文/英文 \`App\` 标题白名单，避免首次匹配延迟
 
-          ### 完整保留 v1.3.1 原生 iOS 26 体验
-          - 简洁无冗余 Dock 栏的 4 列原生 iOS 网格布局、原生 \`UIContextMenu\` 图标浮起液态玻璃菜单、顶栏下拉 \`UIMenu\`、SpringBoard 抖动编辑模式与原生 Drag & Drop 排序、顶部轻提示（Toast）与 \`UICollectionView.backgroundView\` 无遮挡次级页面美化
+          ### 延续 v1.3.2 全部特性与稳定性修复
+          - 切后台多任务卡片完整保留要乐奈壁纸与看板娘，启动游戏前/多任务运行游戏/内存警告仍 100% 彻底释放纹理缓存
+          - 简洁 4 列原生 iOS 网格、原生 \`UIContextMenu\` 图标浮起液态玻璃菜单、顶栏下拉 \`UIMenu\`、SpringBoard 抖动编辑模式与原生 Drag & Drop 排序、顶部轻提示（Toast）与 \`UICollectionView.backgroundView\` 无遮挡次级页面美化
 
           ### 包含文件
           - \`LCAnimeTheme.dylib\`：iOS arm64 独立动态库（零警告编译 + Mach-O 严格校验 + 宿主侧安全单元测试）
