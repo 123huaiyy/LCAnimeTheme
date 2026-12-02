@@ -515,6 +515,105 @@ static NSString *LCATSafeString(id val) {
     }];
 }
 
++ (void)openAppBundleFolderForEntry:(LCATAppEntry *)entry
+                         completion:(nullable void (^)(BOOL opened, NSString * _Nullable message, NSString * _Nullable folderPath))completion {
+    if (!entry || !entry.bundleURL.path.length) {
+        if (completion) completion(NO, @"未找到应用包目录", nil);
+        return;
+    }
+    NSString *path = entry.bundleURL.path;
+    if (entry.isShared) {
+        if (completion) completion(NO, @"该应用为共享应用，应用包位于 App Group 沙盒中，iOS「文件」不支持直接跳转。您可复制目录路径查看。", path);
+        return;
+    }
+    NSString *encoded = [path stringByAddingPercentEncodingWithAllowedCharacters:NSCharacterSet.URLPathAllowedCharacterSet] ?: path;
+    NSURL *filesURL = [NSURL URLWithString:[@"shareddocuments://" stringByAppendingString:encoded]];
+    if (!filesURL) {
+        if (completion) completion(NO, @"无法构造跳转链接", path);
+        return;
+    }
+    [UIApplication.sharedApplication openURL:filesURL options:@{} completionHandler:^(BOOL success) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (completion) completion(success, success ? nil : @"未能打开系统「文件」App。", path);
+        });
+    }];
+}
+
++ (nullable NSString *)launchURLStringForEntry:(LCATAppEntry *)entry
+                                 containerUUID:(nullable NSString *)containerUUID
+                                      forceJIT:(nullable NSNumber *)forceJIT {
+    if (!entry || entry.folderName.length == 0) return nil;
+    NSString *scheme = [self appUrlScheme];
+    if (scheme.length == 0) return nil;
+    NSURLComponents *comp = [NSURLComponents new];
+    comp.scheme = scheme;
+    comp.host = @"livecontainer-launch";
+    NSMutableArray<NSURLQueryItem *> *items = [NSMutableArray arrayWithObject:[NSURLQueryItem queryItemWithName:@"bundle-name" value:entry.folderName]];
+    NSString *uuid = containerUUID.length ? containerUUID : entry.dataUUID;
+    if (uuid.length > 0) [items addObject:[NSURLQueryItem queryItemWithName:@"container-folder-name" value:uuid]];
+    if (forceJIT != nil) [items addObject:[NSURLQueryItem queryItemWithName:@"jit" value:forceJIT.boolValue ? @"true" : @"false"]];
+    comp.queryItems = items;
+    return comp.URL.absoluteString;
+}
+
++ (nullable NSDate *)provisioningExpirationDate {
+    static NSDate *cachedDate = nil;
+    static BOOL didRead = NO;
+    if (didRead) return cachedDate;
+    didRead = YES;
+
+    NSString *profilePath = [NSBundle.mainBundle pathForResource:@"embedded" ofType:@"mobileprovision"];
+    if (profilePath.length == 0) return nil;
+    NSData *raw = [NSData dataWithContentsOfFile:profilePath];
+    if (raw.length < 32) return nil;
+
+    NSData *startTag = [@"<plist" dataUsingEncoding:NSASCIIStringEncoding];
+    NSData *endTag = [@"</plist>" dataUsingEncoding:NSASCIIStringEncoding];
+    NSRange startRange = [raw rangeOfData:startTag options:0 range:NSMakeRange(0, raw.length)];
+    if (startRange.location == NSNotFound) return nil;
+    NSRange endRange = [raw rangeOfData:endTag options:0 range:NSMakeRange(startRange.location, raw.length - startRange.location)];
+    if (endRange.location == NSNotFound) return nil;
+
+    NSData *plistData = [raw subdataWithRange:NSMakeRange(startRange.location, NSMaxRange(endRange) - startRange.location)];
+    NSDictionary *dict = [NSPropertyListSerialization propertyListWithData:plistData options:0 format:NULL error:nil];
+    if ([dict isKindOfClass:NSDictionary.class] && [dict[@"ExpirationDate"] isKindOfClass:NSDate.class]) {
+        cachedDate = dict[@"ExpirationDate"];
+    }
+    return cachedDate;
+}
+
++ (NSString *)compactStatusSummaryString {
+    NSMutableArray<NSString *> *parts = [NSMutableArray array];
+
+    // Free storage
+    NSURL *home = [NSURL fileURLWithPath:NSHomeDirectory()];
+    NSNumber *avail = nil;
+    if ([home getResourceValue:&avail forKey:NSURLVolumeAvailableCapacityForImportantUsageKey error:nil] && avail) {
+        double gb = avail.doubleValue / (1000.0 * 1000.0 * 1000.0);
+        [parts addObject:[NSString stringWithFormat:@"余 %.1fGB", gb]];
+    }
+
+    // Provisioning / signing certificate expiry countdown
+    NSDate *exp = [self provisioningExpirationDate];
+    if (exp) {
+        NSTimeInterval left = [exp timeIntervalSinceNow];
+        if (left <= 0) {
+            [parts addObject:@"签名已过期"];
+        } else if (left < 86400.0) {
+            NSInteger hrs = MAX(1, (NSInteger)floor(left / 3600.0));
+            [parts addObject:[NSString stringWithFormat:@"证书剩 %ldh", (long)hrs]];
+        } else {
+            NSInteger days = (NSInteger)ceil(left / 86400.0);
+            [parts addObject:[NSString stringWithFormat:@"证书剩 %ld天", (long)days]];
+        }
+    }
+
+    if (parts.count == 0) {
+        return [NSString stringWithFormat:@"LC %@", [self detectedLiveContainerVersion]];
+    }
+    return [parts componentsJoinedByString:@" · "];
+}
+
 static BOOL LCATViewHasMultitaskGuest(UIView *view, NSUInteger depth) {
     if (!view || view.hidden || view.alpha < 0.01 || depth > 8) return NO;
     NSString *clsName = NSStringFromClass(view.class);

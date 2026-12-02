@@ -12,6 +12,13 @@ typedef NS_ENUM(NSInteger, LCATLayoutMode) {
     LCATLayoutModeMinimalIcon = 5       // 极简图标模式
 };
 
+typedef NS_ENUM(NSInteger, LCATSortMode) {
+    LCATSortModeCustom = 0,             // 自定义拖动排序
+    LCATSortModeRecentPlayed = 1,       // 最近游玩优先
+    LCATSortModeMostPlayed = 2,         // 游玩次数最多
+    LCATSortModeName = 3                // 按名称排序
+};
+
 typedef NS_ENUM(NSInteger, LCATParticleType) {
     LCATParticleTypeNone = 0,
     LCATParticleTypeRanaMatcha = 1,     // 要乐奈·抹茶猫爪与异色星光
@@ -110,6 +117,10 @@ typedef NS_ENUM(NSInteger, LCATDecorMotif) {
 @property (nonatomic, copy, nullable) NSString *detailBackgroundFile;
 @property (nonatomic, copy, nullable) NSString *themeColorHex;
 @property (nonatomic, copy, nullable) NSString *gameBio;
+@property (nonatomic, copy, nullable) NSString *categoryTag;            // 自定义分类名
+@property (nonatomic) BOOL isPinned;                                    // 是否置顶常玩
+@property (nonatomic) NSUInteger playCount;                             // 游玩启动次数
+@property (nonatomic) NSTimeInterval lastPlayedTimestamp;               // 最后游玩时间戳
 
 - (NSDictionary *)toDictionary;
 + (instancetype)fromDictionary:(NSDictionary *)dict storageKey:(NSString *)storageKey;
@@ -212,6 +223,17 @@ typedef NS_ENUM(NSInteger, LCATDecorMotif) {
 @property (nonatomic) BOOL ranaDecorationsEnabled;    // 要乐奈装饰元素开关
 @property (nonatomic, copy) NSArray<NSString *> *appSortOrder;
 
+// v1.2.0 Library, Categories, Smart Color, Gamepad & Mini HUD
+@property (nonatomic) LCATSortMode sortMode;
+@property (nonatomic, copy) NSArray<NSString *> *customCategories;
+@property (nonatomic, copy) NSString *selectedCategoryKey; // @"__all__", @"__pinned__", or category name
+@property (nonatomic) BOOL showCategoryBar;
+@property (nonatomic) BOOL showStatusPill;
+@property (nonatomic) BOOL autoGameAccentColor;
+@property (nonatomic) BOOL openDetailOnTap;
+@property (nonatomic) BOOL gameControllerEnabled;
+@property (nonatomic) BOOL showMiniBGMController;
+
 // Computed resolved styling
 - (LCATThemePreset *)activePreset;
 - (UIColor *)resolvedPrimaryColor;
@@ -232,13 +254,16 @@ typedef NS_ENUM(NSInteger, LCATDecorMotif) {
 // Per-game customization
 - (LCATGameCustomConfig *)gameConfigForStorageKey:(NSString *)storageKey;
 - (void)saveGameConfig:(LCATGameCustomConfig *)config;
+- (void)recordLaunchForStorageKey:(NSString *)storageKey;
 - (void)resetGameConfigForStorageKey:(NSString *)storageKey;
+- (void)invalidateGameConfigCache;
 - (NSString *)directoryForGameStorageKey:(NSString *)storageKey;
 
 // Utility
 + (UIColor *)colorFromHex:(nullable NSString *)hex fallback:(UIColor *)fallback;
 + (NSString *)hexFromColor:(UIColor *)color;
 + (NSString *)nameForLayoutMode:(LCATLayoutMode)mode;
++ (NSString *)nameForSortMode:(LCATSortMode)mode;
 + (NSString *)nameForParticleType:(LCATParticleType)type;
 
 @end

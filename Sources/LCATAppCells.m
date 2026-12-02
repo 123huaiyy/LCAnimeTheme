@@ -3,6 +3,23 @@
 #import "LCATCommon.h"
 #import <QuartzCore/QuartzCore.h>
 
+static UIColor *LCATResolveGameAccent(LCATAppEntry *entry,
+                                      LCATGameCustomConfig *gameConfig,
+                                      UIImage * _Nullable cover,
+                                      UIImage * _Nullable icon,
+                                      LCATSettingsStore *settings) {
+    if (gameConfig.themeColorHex.length > 0) {
+        return [LCATSettingsStore colorFromHex:gameConfig.themeColorHex fallback:[settings resolvedPrimaryColor]];
+    }
+    if (settings.autoGameAccentColor) {
+        UIImage *sample = cover ?: icon;
+        NSString *key = cover ? [entry.storageKey stringByAppendingString:@":cover"] : entry.storageKey;
+        UIColor *autoColor = LCATExtractDominantColorForImage(sample, key);
+        if (autoColor) return autoColor;
+    }
+    return [settings resolvedPrimaryColor];
+}
+
 static UILabel *LCATMakeBadgeLabel(NSString *text, UIColor *bg, UIColor *fg) {
     UILabel *l = [UILabel new];
     l.text = text;
@@ -143,9 +160,7 @@ static void LCATApplyIconDecoration(UIImageView *iconView,
                   settings:(LCATSettingsStore *)settings
                 isSelected:(BOOL)isSelected {
     [super configureWithEntry:entry gameConfig:gameConfig icon:icon cover:cover settings:settings isSelected:isSelected];
-    UIColor *accent = gameConfig.themeColorHex.length
-        ? [LCATSettingsStore colorFromHex:gameConfig.themeColorHex fallback:[settings resolvedPrimaryColor]]
-        : [settings resolvedPrimaryColor];
+    UIColor *accent = LCATResolveGameAccent(entry, gameConfig, cover, icon, settings);
 
     self.cachedIconSize = settings.iconSize;
     self.cachedShowName = settings.showAppNames;
@@ -264,10 +279,8 @@ static void LCATApplyIconDecoration(UIImageView *iconView,
     [super configureWithEntry:entry gameConfig:gameConfig icon:icon cover:cover settings:settings isSelected:isSelected];
 
     LCATThemePreset *preset = [settings activePreset];
-    UIColor *accent = gameConfig.themeColorHex.length
-        ? [LCATSettingsStore colorFromHex:gameConfig.themeColorHex fallback:[settings resolvedPrimaryColor]]
-        : [settings resolvedPrimaryColor];
-    UIColor *border = isSelected ? accent : [settings resolvedCardBorderColor];
+    UIColor *accent = LCATResolveGameAccent(entry, gameConfig, cover, icon, settings);
+    UIColor *border = (isSelected || settings.autoGameAccentColor) ? accent : [settings resolvedCardBorderColor];
 
     [self.glassCard applyThemeWithTint:preset.cardTintColor
                            borderColor:border
@@ -426,9 +439,7 @@ static void LCATApplyIconDecoration(UIImageView *iconView,
                   settings:(LCATSettingsStore *)settings
                 isSelected:(BOOL)isSelected {
     [super configureWithEntry:entry gameConfig:gameConfig icon:icon cover:cover settings:settings isSelected:isSelected];
-    UIColor *accent = gameConfig.themeColorHex.length
-        ? [LCATSettingsStore colorFromHex:gameConfig.themeColorHex fallback:[settings resolvedPrimaryColor]]
-        : [settings resolvedPrimaryColor];
+    UIColor *accent = LCATResolveGameAccent(entry, gameConfig, cover, icon, settings);
 
     [self.glassCard applyThemeWithTint:accent
                            borderColor:isSelected ? accent : [settings resolvedCardBorderColor]
@@ -544,9 +555,7 @@ static void LCATApplyIconDecoration(UIImageView *iconView,
                 isSelected:(BOOL)isSelected {
     [super configureWithEntry:entry gameConfig:gameConfig icon:icon cover:cover settings:settings isSelected:isSelected];
     LCATThemePreset *preset = [settings activePreset];
-    UIColor *accent = gameConfig.themeColorHex.length
-        ? [LCATSettingsStore colorFromHex:gameConfig.themeColorHex fallback:[settings resolvedPrimaryColor]]
-        : [settings resolvedPrimaryColor];
+    UIColor *accent = LCATResolveGameAccent(entry, gameConfig, cover, icon, settings);
 
     [self.glassCard applyThemeWithTint:preset.cardTintColor
                            borderColor:isSelected ? accent : [settings resolvedCardBorderColor]
@@ -648,9 +657,7 @@ static void LCATApplyIconDecoration(UIImageView *iconView,
                   settings:(LCATSettingsStore *)settings
                 isSelected:(BOOL)isSelected {
     [super configureWithEntry:entry gameConfig:gameConfig icon:icon cover:cover settings:settings isSelected:isSelected];
-    UIColor *accent = gameConfig.themeColorHex.length
-        ? [LCATSettingsStore colorFromHex:gameConfig.themeColorHex fallback:[settings resolvedPrimaryColor]]
-        : [settings resolvedPrimaryColor];
+    UIColor *accent = LCATResolveGameAccent(entry, gameConfig, cover, icon, settings);
     self.cachedIconSize = settings.iconSize;
     self.iconView.image = icon ?: [UIImage systemImageNamed:@"app.fill"];
     self.jitDot.hidden = !(settings.showJITBadge && entry.isJITNeeded);

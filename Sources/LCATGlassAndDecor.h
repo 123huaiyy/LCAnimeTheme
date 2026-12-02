@@ -48,6 +48,10 @@ FOUNDATION_EXPORT void LCATAnimateButtonGlow(UIView *view, UIColor *glowColor);
 // Readable contrast helper: guarantees crisp text over glass or game posters.
 FOUNDATION_EXPORT UIColor *LCATReadableTextColorOverColor(UIColor *backgroundColor, UIColor *preferredColor);
 
+// Fast vibrant dominant-color extractor for smart game card / backdrop glow (16x16 CG sample + cache).
+FOUNDATION_EXPORT UIColor * _Nullable LCATExtractDominantColorForImage(UIImage * _Nullable image, NSString * _Nullable cacheKey);
+FOUNDATION_EXPORT void LCATPurgeDominantColorCache(void);
+
 // Styles UIButton with current LCATButtonStyle + Liquid Glass / Anime Rim / Soft Pastel / Minimal look.
 FOUNDATION_EXPORT void LCATStyleButton(UIButton *button,
                                        LCATButtonStyle style,

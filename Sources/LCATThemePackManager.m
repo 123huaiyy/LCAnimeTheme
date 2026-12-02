@@ -414,4 +414,95 @@ static NSString *LCATStringForParticle(LCATParticleType t) {
     return outURL;
 }
 
+#pragma mark - Per-Game Customizations Backup & Restore (.lcbackup)
+
++ (nullable NSURL *)exportGamesCustomizationBackupWithError:(NSError **)error {
+    LCATSettingsStore *store = [LCATSettingsStore shared];
+    NSFileManager *fm = NSFileManager.defaultManager;
+    NSString *gamesRoot = LCATSubdirectory(@"Games");
+
+    NSMutableDictionary<NSString *, NSData *> *entries = [NSMutableDictionary dictionary];
+    NSDirectoryEnumerator<NSString *> *enumerator = [fm enumeratorAtPath:gamesRoot];
+    NSUInteger gameDirs = 0;
+    for (NSString *subpath in enumerator) {
+        NSString *full = [gamesRoot stringByAppendingPathComponent:subpath];
+        BOOL isDir = NO;
+        if (![fm fileExistsAtPath:full isDirectory:&isDir] || isDir) continue;
+        NSString *relEntry = [@"Games/" stringByAppendingString:subpath];
+        if (!LCATIsSafeRelativePath(relEntry) || !LCATIsAllowedThemePackExtension(subpath.pathExtension)) continue;
+        NSData *data = [NSData dataWithContentsOfFile:full];
+        if (data) {
+            entries[relEntry] = data;
+            if ([subpath.lastPathComponent isEqualToString:@"game.json"]) gameDirs++;
+        }
+    }
+
+    NSDictionary *meta = @{
+        @"formatVersion": @1,
+        @"type": @"lcanimetheme-games-backup",
+        @"appVersion": LCAT_VERSION,
+        @"createdAt": @(NSDate.date.timeIntervalSince1970),
+        @"gameCount": @(gameDirs),
+        @"customCategories": store.customCategories ?: @[],
+        @"appSortOrder": store.appSortOrder ?: @[],
+        @"sortMode": @(store.sortMode)
+    };
+    NSData *metaData = [NSJSONSerialization dataWithJSONObject:meta options:NSJSONWritingPrettyPrinted error:error];
+    if (!metaData) return nil;
+    entries[@"backup_meta.json"] = metaData;
+
+    NSDateFormatter *df = [NSDateFormatter new];
+    df.dateFormat = @"yyyyMMdd_HHmm";
+    NSString *fname = [NSString stringWithFormat:@"LCAnimeTheme_Backup_%@.lcbackup", [df stringFromDate:NSDate.date]];
+    NSURL *outURL = [[NSURL fileURLWithPath:NSTemporaryDirectory()] URLByAppendingPathComponent:fname];
+    if (![LCATZipArchive createZipAtURL:outURL fromEntries:entries error:error]) return nil;
+    LCATLog(@"Exported games customization backup (%lu games, %lu files)", (unsigned long)gameDirs, (unsigned long)entries.count);
+    return outURL;
+}
+
++ (BOOL)importGamesCustomizationBackupAtURL:(NSURL *)fileURL
+                           restoredCountOut:(NSUInteger *)restoredCountOut
+                                      error:(NSError **)error {
+    BOOL accessed = [fileURL startAccessingSecurityScopedResource];
+    LCATZipLimits *limits = [LCATZipLimits defaultThemePackLimits];
+    limits.maxEntries = 1000;
+    limits.maxTotalUncompressedBytes = 220ULL * 1024ULL * 1024ULL;
+    NSDictionary<NSString *, NSData *> *entries = [LCATZipArchive readEntriesFromZipAtURL:fileURL limits:limits error:error];
+    if (accessed) [fileURL stopAccessingSecurityScopedResource];
+    if (!entries) return NO;
+
+    NSData *metaData = entries[@"backup_meta.json"];
+    NSDictionary *meta = metaData ? [NSJSONSerialization JSONObjectWithData:metaData options:0 error:nil] : nil;
+    if (![meta isKindOfClass:NSDictionary.class] || ![meta[@"type"] isEqualToString:@"lcanimetheme-games-backup"]) {
+        if (error) *error = [NSError errorWithDomain:@"LCATBackup" code:3001 userInfo:@{NSLocalizedDescriptionKey: @"无效的 .lcbackup 备份文件（缺少有效的 backup_meta.json）"}];
+        return NO;
+    }
+
+    NSFileManager *fm = NSFileManager.defaultManager;
+    NSString *baseRoot = LCATSupportDirectory();
+    NSUInteger restoredGames = 0;
+    for (NSString *rel in entries) {
+        if (![rel hasPrefix:@"Games/"] || !LCATIsSafeRelativePath(rel) || !LCATIsAllowedThemePackExtension(rel.pathExtension)) continue;
+        NSString *dst = [baseRoot stringByAppendingPathComponent:rel];
+        [fm createDirectoryAtPath:dst.stringByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:nil];
+        if ([entries[rel] writeToFile:dst atomically:YES]) {
+            if ([rel.lastPathComponent isEqualToString:@"game.json"]) restoredGames++;
+        }
+    }
+
+    LCATSettingsStore *store = [LCATSettingsStore shared];
+    if ([meta[@"customCategories"] isKindOfClass:NSArray.class]) store.customCategories = meta[@"customCategories"];
+    if ([meta[@"appSortOrder"] isKindOfClass:NSArray.class]) store.appSortOrder = meta[@"appSortOrder"];
+    if ([meta[@"sortMode"] respondsToSelector:@selector(integerValue)]) {
+        NSInteger sm = [meta[@"sortMode"] integerValue];
+        if (sm >= 0 && sm <= 3) store.sortMode = (LCATSortMode)sm;
+    }
+    [store invalidateGameConfigCache];
+    [store saveAndNotify];
+    [NSNotificationCenter.defaultCenter postNotificationName:LCATGameConfigsDidChangeNotification object:nil];
+    if (restoredCountOut) *restoredCountOut = restoredGames;
+    LCATLog(@"Restored games backup (%lu games)", (unsigned long)restoredGames);
+    return YES;
+}
+
 @end

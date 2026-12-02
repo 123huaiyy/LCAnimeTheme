@@ -65,11 +65,20 @@ NS_ASSUME_NONNULL_BEGIN
 + (BOOL)uninstallEntry:(LCATAppEntry *)entry deleteContainers:(BOOL)deleteContainers error:(NSError * _Nullable * _Nullable)error;
 + (void)syncCustomSortOrderToLiveContainerIfEnabled:(NSArray<LCATAppEntry *> *)orderedEntries;
 
-// Data folder resolution & opening in Files app (uses LiveContainer's shareddocuments:// scheme)
+// Data folder & bundle folder resolution & opening in Files app (uses LiveContainer's shareddocuments:// scheme)
 + (nullable NSURL *)dataFolderURLForEntry:(LCATAppEntry *)entry containerUUID:(nullable NSString *)containerUUID;
 + (void)openDataFolderForEntry:(LCATAppEntry *)entry
                  containerUUID:(nullable NSString *)containerUUID
                     completion:(nullable void (^)(BOOL opened, NSString * _Nullable message, NSString * _Nullable folderPath))completion;
++ (void)openAppBundleFolderForEntry:(LCATAppEntry *)entry
+                         completion:(nullable void (^)(BOOL opened, NSString * _Nullable message, NSString * _Nullable folderPath))completion;
++ (nullable NSString *)launchURLStringForEntry:(LCATAppEntry *)entry
+                                 containerUUID:(nullable NSString *)containerUUID
+                                      forceJIT:(nullable NSNumber *)forceJIT;
+
+// Real provisioning profile expiry & free storage telemetry (zero private APIs, < 1ms)
++ (nullable NSDate *)provisioningExpirationDate;
++ (NSString *)compactStatusSummaryString;
 
 // Multitask guest scene detection (pauses heavy animations when a LiveProcess guest is visible)
 + (BOOL)isMultitaskGuestVisibleInWindow:(nullable UIWindow *)window;

@@ -49,6 +49,7 @@ xcrun --sdk iphoneos clang \
   -framework UniformTypeIdentifiers \
   -framework LocalAuthentication \
   -framework WebKit \
+  -framework GameController \
   -lz \
   -install_name @rpath/LCAnimeTheme.dylib \
   Sources/LCATCommon.m \
@@ -61,6 +62,8 @@ xcrun --sdk iphoneos clang \
   Sources/LCATThemePackManager.m \
   Sources/LCATAppCells.m \
   Sources/LCATGameDetailEditor.m \
+  Sources/LCATGameDetailSheet.m \
+  Sources/LCATGameControllerNavigator.m \
   Sources/LCATSettingsViewController.m \
   Sources/LCATPageBeautifier.m \
   Sources/LCATLauncherViewController.m \

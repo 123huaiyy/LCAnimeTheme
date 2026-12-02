@@ -29,6 +29,12 @@ NS_ASSUME_NONNULL_BEGIN
                                       previewImage:(nullable UIImage *)previewImage
                                              error:(NSError * _Nullable * _Nullable)error;
 
+// Exports / imports ALL per-game icons, covers, custom display names, bios, categories & sort order (.lcbackup).
++ (nullable NSURL *)exportGamesCustomizationBackupWithError:(NSError * _Nullable * _Nullable)error;
++ (BOOL)importGamesCustomizationBackupAtURL:(NSURL *)fileURL
+                           restoredCountOut:(NSUInteger * _Nullable)restoredCountOut
+                                      error:(NSError * _Nullable * _Nullable)error;
+
 @end
 
 NS_ASSUME_NONNULL_END

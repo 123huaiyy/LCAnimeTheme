@@ -164,6 +164,10 @@
     if (self.detailBackgroundFile.length) d[@"detailBackgroundFile"] = self.detailBackgroundFile;
     if (self.themeColorHex.length) d[@"themeColorHex"] = self.themeColorHex;
     if (self.gameBio.length) d[@"gameBio"] = self.gameBio;
+    if (self.categoryTag.length) d[@"categoryTag"] = self.categoryTag;
+    if (self.isPinned) d[@"isPinned"] = @YES;
+    if (self.playCount > 0) d[@"playCount"] = @(self.playCount);
+    if (self.lastPlayedTimestamp > 0) d[@"lastPlayedTimestamp"] = @(self.lastPlayedTimestamp);
     return d;
 }
 
@@ -178,6 +182,10 @@
         if ([dict[@"detailBackgroundFile"] isKindOfClass:NSString.class]) cfg.detailBackgroundFile = dict[@"detailBackgroundFile"];
         if ([dict[@"themeColorHex"] isKindOfClass:NSString.class]) cfg.themeColorHex = dict[@"themeColorHex"];
         if ([dict[@"gameBio"] isKindOfClass:NSString.class]) cfg.gameBio = dict[@"gameBio"];
+        if ([dict[@"categoryTag"] isKindOfClass:NSString.class]) cfg.categoryTag = dict[@"categoryTag"];
+        if ([dict[@"isPinned"] respondsToSelector:@selector(boolValue)]) cfg.isPinned = [dict[@"isPinned"] boolValue];
+        if ([dict[@"playCount"] respondsToSelector:@selector(unsignedIntegerValue)]) cfg.playCount = [dict[@"playCount"] unsignedIntegerValue];
+        if ([dict[@"lastPlayedTimestamp"] respondsToSelector:@selector(doubleValue)]) cfg.lastPlayedTimestamp = [dict[@"lastPlayedTimestamp"] doubleValue];
     }
     return cfg;
 }
@@ -309,6 +317,16 @@
     self.ultraMinimalMode = NO;
     self.ranaDecorationsEnabled = YES;
     self.appSortOrder = @[];
+
+    self.sortMode = LCATSortModeCustom;
+    self.customCategories = @[@"大型游戏", @"模拟器", @"工具"];
+    self.selectedCategoryKey = @"__all__";
+    self.showCategoryBar = YES;
+    self.showStatusPill = YES;
+    self.autoGameAccentColor = YES;
+    self.openDetailOnTap = NO;
+    self.gameControllerEnabled = YES;
+    self.showMiniBGMController = YES;
 }
 
 - (NSString *)settingsFilePath {
@@ -422,6 +440,16 @@ static CGFloat LCATOptFloat(NSDictionary *d, NSString *k, CGFloat def, CGFloat l
     self.ultraMinimalMode = LCATOptBool(d, @"ultraMinimalMode", self.ultraMinimalMode);
     self.ranaDecorationsEnabled = LCATOptBool(d, @"ranaDecorationsEnabled", self.ranaDecorationsEnabled);
     if ([d[@"appSortOrder"] isKindOfClass:NSArray.class]) self.appSortOrder = d[@"appSortOrder"];
+
+    self.sortMode = (LCATSortMode)LCATOptInt(d, @"sortMode", self.sortMode, 0, 3);
+    if ([d[@"customCategories"] isKindOfClass:NSArray.class]) self.customCategories = d[@"customCategories"];
+    self.selectedCategoryKey = LCATOptStr(d, @"selectedCategoryKey", @"__all__");
+    self.showCategoryBar = LCATOptBool(d, @"showCategoryBar", self.showCategoryBar);
+    self.showStatusPill = LCATOptBool(d, @"showStatusPill", self.showStatusPill);
+    self.autoGameAccentColor = LCATOptBool(d, @"autoGameAccentColor", self.autoGameAccentColor);
+    self.openDetailOnTap = LCATOptBool(d, @"openDetailOnTap", self.openDetailOnTap);
+    self.gameControllerEnabled = LCATOptBool(d, @"gameControllerEnabled", self.gameControllerEnabled);
+    self.showMiniBGMController = LCATOptBool(d, @"showMiniBGMController", self.showMiniBGMController);
 }
 
 - (NSDictionary *)serializedDictionary {
@@ -507,6 +535,16 @@ static CGFloat LCATOptFloat(NSDictionary *d, NSString *k, CGFloat def, CGFloat l
     d[@"ultraMinimalMode"] = @(self.ultraMinimalMode);
     d[@"ranaDecorationsEnabled"] = @(self.ranaDecorationsEnabled);
     d[@"appSortOrder"] = self.appSortOrder ?: @[];
+
+    d[@"sortMode"] = @(self.sortMode);
+    d[@"customCategories"] = self.customCategories ?: @[];
+    d[@"selectedCategoryKey"] = self.selectedCategoryKey ?: @"__all__";
+    d[@"showCategoryBar"] = @(self.showCategoryBar);
+    d[@"showStatusPill"] = @(self.showStatusPill);
+    d[@"autoGameAccentColor"] = @(self.autoGameAccentColor);
+    d[@"openDetailOnTap"] = @(self.openDetailOnTap);
+    d[@"gameControllerEnabled"] = @(self.gameControllerEnabled);
+    d[@"showMiniBGMController"] = @(self.showMiniBGMController);
     return d;
 }
 
@@ -615,12 +653,27 @@ static CGFloat LCATOptFloat(NSDictionary *d, NSString *k, CGFloat def, CGFloat l
     [NSNotificationCenter.defaultCenter postNotificationName:LCATGameConfigsDidChangeNotification object:config.storageKey];
 }
 
+- (void)recordLaunchForStorageKey:(NSString *)storageKey {
+    if (storageKey.length == 0) return;
+    LCATGameCustomConfig *cfg = [self gameConfigForStorageKey:storageKey];
+    cfg.playCount += 1;
+    cfg.lastPlayedTimestamp = NSDate.date.timeIntervalSince1970;
+    self.gameConfigCache[storageKey] = cfg;
+    NSString *path = [[self directoryForGameStorageKey:storageKey] stringByAppendingPathComponent:@"game.json"];
+    NSData *data = [NSJSONSerialization dataWithJSONObject:[cfg toDictionary] options:NSJSONWritingPrettyPrinted error:nil];
+    if (data) [data writeToFile:path atomically:YES];
+}
+
 - (void)resetGameConfigForStorageKey:(NSString *)storageKey {
     if (storageKey.length == 0) return;
     [self.gameConfigCache removeObjectForKey:storageKey];
     NSString *dir = [self directoryForGameStorageKey:storageKey];
     [NSFileManager.defaultManager removeItemAtPath:dir error:nil];
     [NSNotificationCenter.defaultCenter postNotificationName:LCATGameConfigsDidChangeNotification object:storageKey];
+}
+
+- (void)invalidateGameConfigCache {
+    [self.gameConfigCache removeAllObjects];
 }
 
 #pragma mark - Helpers
@@ -656,6 +709,16 @@ static CGFloat LCATOptFloat(NSDictionary *d, NSString *k, CGFloat def, CGFloat l
         case LCATLayoutModeMinimalIcon: return @"极简图标模式";
     }
     return @"二次元游戏卡片";
+}
+
++ (NSString *)nameForSortMode:(LCATSortMode)mode {
+    switch (mode) {
+        case LCATSortModeCustom: return @"自定义排序";
+        case LCATSortModeRecentPlayed: return @"最近游玩";
+        case LCATSortModeMostPlayed: return @"游玩最多";
+        case LCATSortModeName: return @"名称排序";
+    }
+    return @"自定义排序";
 }
 
 + (NSString *)nameForParticleType:(LCATParticleType)type {

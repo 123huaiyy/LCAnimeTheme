@@ -17,7 +17,8 @@ typedef NS_ENUM(NSInteger, LCATPickerTarget) {
     LCATPickerTargetMascotVoice = 4,
     LCATPickerTargetBGMTrack = 5,
     LCATPickerTargetThemePack = 6,
-    LCATPickerTargetLive2DHTML = 7
+    LCATPickerTargetLive2DHTML = 7,
+    LCATPickerTargetGameBackup = 8
 };
 
 typedef NS_ENUM(NSInteger, LCATColorTarget) {
@@ -181,7 +182,7 @@ typedef NS_ENUM(NSInteger, LCATColorTarget) {
         case 4: return @"动态粒子、交互动画与触觉反馈";
         case 5: return @"二次元角色看板娘系统";
         case 6: return @"背景音乐系统（进入游戏自动停止并释放）";
-        case 7: return @"主题包导入与导出 (.lctheme)";
+        case 7: return @"主题包与游戏外观备份 (.lctheme / .lcbackup)";
         case 8: return @"性能优化、兼容性与维护";
         default: return nil;
     }
@@ -191,13 +192,13 @@ typedef NS_ENUM(NSInteger, LCATColorTarget) {
     switch (section) {
         case 0: return 5;  // Preset selector / Primary color / Text color / Card border color / Rana decor toggle
         case 1: return 11; // Portrait bg / Landscape bg / Blur / Brightness / Opacity / Scale / OffsetX / OffsetY / Crop / Parallax / Clear bg
-        case 2: return 13; // Layout / Columns / IconSize / Spacing / CornerRadius / IconBorder / IconGlow / CardOpacity / ShowNames / FontFamily / FontSize / ShowJIT / PerGameAutoTheme
-        case 3: return 9;  // LiquidGlass / Native iOS26 Glass / Intensity / NavStyle / ButtonStyle / PopupStyle / GlobalBars / BeautifyOtherPages / AutoLandscapeConsole
+        case 2: return 17; // Layout / Columns / IconSize / Spacing / CornerRadius / IconBorder / IconGlow / CardOpacity / ShowNames / FontFamily / FontSize / ShowJIT / PerGameAutoTheme / SortMode / CategoryBar / AutoAccent / OpenDetailOnTap
+        case 3: return 10; // LiquidGlass / Native iOS26 Glass / Intensity / NavStyle / ButtonStyle / PopupStyle / GlobalBars / BeautifyOtherPages / AutoLandscapeConsole / StatusPill
         case 4: return 12; // ParticlesToggle / ParticleType / Density / Speed / AnimMaster / AnimSpeed / CardScale / IconBounce / Crossfade / LaunchFlash / MenuGlass+ButtonGlow / HapticStrength
         case 5: return 11; // MascotToggle / ImportPNG / X / Y / Scale / Opacity / LayerAbove / DragEdit / Breathing / Voices+Dialogues / LocalLive2D
-        case 6: return 7;  // BGMToggle / ImportAudio / Volume / SingleLoop / Shuffle / Fade / Next+Clear
-        case 7: return 2;  // Import .lctheme / Export .lctheme
-        case 8: return 5;  // LowPower / UltraMinimal / ExportLog / CheckUpdates / ResetDefaults
+        case 6: return 8;  // BGMToggle / ImportAudio / Volume / SingleLoop / Shuffle / Fade / MiniBGMController / Next+Clear
+        case 7: return 4;  // Import .lctheme / Export .lctheme / Export .lcbackup / Import .lcbackup
+        case 8: return 6;  // LowPower / UltraMinimal / GameController / ExportLog / CheckUpdates / ResetDefaults
         default: return 0;
     }
 }
@@ -325,7 +326,11 @@ typedef NS_ENUM(NSInteger, LCATColorTarget) {
         if (row == 9) return [self valueCellTitle:@"全局字体（支持导入 TTF/OTF）" detail:s.fontStyleKey colorDot:nil];
         if (row == 10) return [self sliderCellTitle:@"全局文字大小" valueString:[NSString stringWithFormat:@"%.1f pt", s.fontSize] value:(float)s.fontSize min:10 max:20 tag:215];
         if (row == 11) return [self switchCellTitle:@"显示 JIT 状态标记" value:s.showJITBadge tag:105 action:@selector(switchChanged:)];
-        return [self switchCellTitle:@"选中游戏自动切换背景与主题色" value:s.autoSwitchThemePerGame tag:106 action:@selector(switchChanged:)];
+        if (row == 12) return [self switchCellTitle:@"选中游戏自动切换背景与主题色" value:s.autoSwitchThemePerGame tag:106 action:@selector(switchChanged:)];
+        if (row == 13) return [self valueCellTitle:@"应用排序方式" detail:[LCATSettingsStore nameForSortMode:s.sortMode] colorDot:nil];
+        if (row == 14) return [self switchCellTitle:@"显示游戏分类筛选栏" value:s.showCategoryBar tag:129 action:@selector(switchChanged:)];
+        if (row == 15) return [self switchCellTitle:@"智能图标/封面自动取色光效" value:s.autoGameAccentColor tag:130 action:@selector(switchChanged:)];
+        return [self switchCellTitle:@"轻点游戏先打开详情页" value:s.openDetailOnTap tag:131 action:@selector(switchChanged:)];
     }
     if (sec == 3) {
         if (row == 0) return [self switchCellTitle:@"启用 iOS 液态玻璃材质" value:s.liquidGlassEnabled tag:107 action:@selector(switchChanged:)];
@@ -350,7 +355,8 @@ typedef NS_ENUM(NSInteger, LCATColorTarget) {
         }
         if (row == 6) return [self switchCellTitle:@"全局导航栏与底部标签栏透明美化" value:s.applyGlobalBarTheming tag:109 action:@selector(switchChanged:)];
         if (row == 7) return [self switchCellTitle:@"美化其他页面（源 / 模块 / 设置）" value:s.beautifyOtherPages tag:128 action:@selector(switchChanged:)];
-        return [self switchCellTitle:@"横屏自动切换游戏主机模式" value:s.autoLandscapeConsoleMode tag:110 action:@selector(switchChanged:)];
+        if (row == 8) return [self switchCellTitle:@"横屏自动切换游戏主机模式" value:s.autoLandscapeConsoleMode tag:110 action:@selector(switchChanged:)];
+        return [self switchCellTitle:@"显示底部状态小胶囊（存储 / 证书）" value:s.showStatusPill tag:132 action:@selector(switchChanged:)];
     }
     if (sec == 4) {
         if (row == 0) return [self switchCellTitle:@"启用动态粒子特效" value:s.particlesEnabled tag:111 action:@selector(switchChanged:)];
@@ -386,17 +392,21 @@ typedef NS_ENUM(NSInteger, LCATColorTarget) {
         if (row == 3) return [self switchCellTitle:@"单曲循环" value:s.bgmSingleLoop tag:123 action:@selector(switchChanged:)];
         if (row == 4) return [self switchCellTitle:@"歌单随机播放" value:s.bgmShuffle tag:124 action:@selector(switchChanged:)];
         if (row == 5) return [self switchCellTitle:@"淡入淡出过渡效果" value:s.bgmFadeEnabled tag:125 action:@selector(switchChanged:)];
+        if (row == 6) return [self switchCellTitle:@"显示悬浮迷你音乐控制器" value:s.showMiniBGMController tag:133 action:@selector(switchChanged:)];
         return [self valueCellTitle:@"切歌 / 管理与清空歌单" detail:[[LCATBGMManager shared] currentTrackDisplayName] ?: @"未播放" colorDot:nil];
     }
     if (sec == 7) {
         if (row == 0) return [self valueCellTitle:@"从文件导入 .lctheme 主题包" detail:@"安全校验" colorDot:nil];
-        return [self valueCellTitle:@"导出当前配置为 .lctheme 主题包" detail:@"含壁纸/立绘/音乐" colorDot:nil];
+        if (row == 1) return [self valueCellTitle:@"导出当前配置为 .lctheme 主题包" detail:@"含壁纸/立绘/音乐" colorDot:nil];
+        if (row == 2) return [self valueCellTitle:@"导出全部游戏外观与分类备份 (.lcbackup)" detail:@"含图标/封面/名称" colorDot:nil];
+        return [self valueCellTitle:@"从文件恢复游戏外观备份 (.lcbackup)" detail:@"一键还原" colorDot:nil];
     }
     // sec == 8
     if (row == 0) return [self switchCellTitle:@"低功耗模式（停用粒子/视差/动态壁纸）" value:s.lowPowerMode tag:126 action:@selector(switchChanged:)];
     if (row == 1) return [self switchCellTitle:@"极简零动画模式（关闭全部动态效果）" value:s.ultraMinimalMode tag:127 action:@selector(switchChanged:)];
-    if (row == 2) return [self valueCellTitle:@"导出诊断日志 (LCAnimeTheme.log)" detail:[NSString stringWithFormat:@"v%@", LCAT_VERSION] colorDot:nil];
-    if (row == 3) return [self valueCellTitle:@"检查 GitHub 模块更新" detail:LCAT_VERSION colorDot:nil];
+    if (row == 2) return [self switchCellTitle:@"启用蓝牙手柄操控启动器 (GameController)" value:s.gameControllerEnabled tag:134 action:@selector(switchChanged:)];
+    if (row == 3) return [self valueCellTitle:@"导出诊断日志 (LCAnimeTheme.log)" detail:[NSString stringWithFormat:@"v%@", LCAT_VERSION] colorDot:nil];
+    if (row == 4) return [self valueCellTitle:@"检查 GitHub 模块更新" detail:LCAT_VERSION colorDot:nil];
     UITableViewCell *reset = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
     reset.textLabel.text = @"恢复默认设置";
     reset.textLabel.textColor = UIColor.systemRedColor;
@@ -447,6 +457,12 @@ typedef NS_ENUM(NSInteger, LCATColorTarget) {
         case 126: s.lowPowerMode = on; break;
         case 127: s.ultraMinimalMode = on; break;
         case 128: s.beautifyOtherPages = on; break;
+        case 129: s.showCategoryBar = on; break;
+        case 130: s.autoGameAccentColor = on; break;
+        case 131: s.openDetailOnTap = on; break;
+        case 132: s.showStatusPill = on; break;
+        case 133: s.showMiniBGMController = on; break;
+        case 134: s.gameControllerEnabled = on; break;
         default: break;
     }
     [s saveAndNotify];
@@ -533,6 +549,14 @@ typedef NS_ENUM(NSInteger, LCATColorTarget) {
             }];
         } else if (row == 9) {
             [self showFontPicker];
+        } else if (row == 13) {
+            NSMutableArray *modes = [NSMutableArray array];
+            for (NSInteger i = 0; i <= 3; i++) [modes addObject:[LCATSettingsStore nameForSortMode:(LCATSortMode)i]];
+            [self showOptionsTitle:@"选择应用排序方式" items:modes handler:^(NSInteger idx) {
+                s.sortMode = (LCATSortMode)idx;
+                [s saveAndNotify];
+                [self.tableView reloadData];
+            }];
         }
     } else if (sec == 3) {
         if (row == 3) [self showOptionsTitle:@"导航栏样式" items:@[@"液态玻璃顶栏", @"悬浮胶囊顶栏", @"紧凑顶栏", @"标准通透"] handler:^(NSInteger idx) {
@@ -558,18 +582,23 @@ typedef NS_ENUM(NSInteger, LCATColorTarget) {
         else if (row == 10) [self showLive2DImportSheet];
     } else if (sec == 6) {
         if (row == 1) [self openFilePickerForTarget:LCATPickerTargetBGMTrack types:@[UTTypeAudio, UTTypeMP3, UTTypeWAV, UTTypeMPEG4Audio]];
-        else if (row == 6) [self showBGMManageSheet];
+        else if (row == 7) [self showBGMManageSheet];
     } else if (sec == 7) {
         if (row == 0) {
             UTType *lcThemeType = [UTType typeWithFilenameExtension:@"lctheme"] ?: UTTypeData;
             [self openFilePickerForTarget:LCATPickerTargetThemePack types:@[lcThemeType, UTTypeZIP, UTTypeData]];
         } else if (row == 1) {
             [self promptExportThemePack];
+        } else if (row == 2) {
+            [self exportGamesBackup];
+        } else if (row == 3) {
+            UTType *lcBackupType = [UTType typeWithFilenameExtension:@"lcbackup"] ?: UTTypeData;
+            [self openFilePickerForTarget:LCATPickerTargetGameBackup types:@[lcBackupType, UTTypeZIP, UTTypeData]];
         }
     } else if (sec == 8) {
-        if (row == 2) [self exportLogFile];
-        else if (row == 3) [self checkUpdates];
-        else if (row == 4) [self confirmResetAllDefaults];
+        if (row == 3) [self exportLogFile];
+        else if (row == 4) [self checkUpdates];
+        else if (row == 5) [self confirmResetAllDefaults];
     }
 }
 
@@ -764,6 +793,19 @@ typedef NS_ENUM(NSInteger, LCATColorTarget) {
     NSString *ext = url.pathExtension.lowercaseString;
     NSFileManager *fm = NSFileManager.defaultManager;
 
+    if (target == LCATPickerTargetGameBackup) {
+        NSUInteger restored = 0;
+        NSError *err = nil;
+        if ([LCATThemePackManager importGamesCustomizationBackupAtURL:url restoredCountOut:&restored error:&err]) {
+            [self.tableView reloadData];
+            [self showAlertTitle:@"游戏外观备份已恢复"
+                         message:[NSString stringWithFormat:@"已成功还原 %lu 款游戏的专属图标、封面、名称、简介与分类配置。", (unsigned long)restored]];
+        } else {
+            [self showAlertTitle:@"备份恢复失败" message:err.localizedDescription ?: @"无法解析该 .lcbackup 备份文件"];
+        }
+        return;
+    }
+
     if (target == LCATPickerTargetThemePack) {
         NSError *err = nil;
         LCATThemePackInspection *insp = [LCATThemePackManager inspectThemePackAtURL:url error:&err];
@@ -953,6 +995,18 @@ typedef NS_ENUM(NSInteger, LCATColorTarget) {
     }]];
     [al addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
     [self presentViewController:al animated:YES completion:nil];
+}
+
+- (void)exportGamesBackup {
+    NSError *err = nil;
+    NSURL *exported = [LCATThemePackManager exportGamesCustomizationBackupWithError:&err];
+    if (!exported) {
+        [self showAlertTitle:@"导出失败" message:err.localizedDescription ?: @"打包游戏外观配置失败"];
+        return;
+    }
+    UIActivityViewController *share = [[UIActivityViewController alloc] initWithActivityItems:@[exported] applicationActivities:nil];
+    share.popoverPresentationController.sourceView = self.view;
+    [self presentViewController:share animated:YES completion:nil];
 }
 
 - (void)exportLogFile {

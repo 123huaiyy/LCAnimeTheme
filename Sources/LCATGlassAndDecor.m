@@ -98,6 +98,89 @@ UIColor *LCATReadableTextColorOverColor(UIColor *backgroundColor, UIColor *prefe
     return lBg < 0.42 ? [UIColor colorWithWhite:0.97 alpha:1.0] : [UIColor colorWithRed:0.08 green:0.14 blue:0.13 alpha:1.0];
 }
 
+static NSCache<NSString *, UIColor *> *LCATDominantColorCache(void) {
+    static NSCache *cache = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        cache = [NSCache new];
+        cache.countLimit = 128;
+    });
+    return cache;
+}
+
+void LCATPurgeDominantColorCache(void) {
+    [LCATDominantColorCache() removeAllObjects];
+}
+
+UIColor * _Nullable LCATExtractDominantColorForImage(UIImage * _Nullable image, NSString * _Nullable cacheKey) {
+    if (!image || !image.CGImage) return nil;
+    if (cacheKey.length > 0) {
+        UIColor *hit = [LCATDominantColorCache() objectForKey:cacheKey];
+        if (hit) return hit;
+    }
+    const size_t dim = 16;
+    uint8_t pixels[dim * dim * 4];
+    memset(pixels, 0, sizeof(pixels));
+    CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+    CGContextRef ctx = CGBitmapContextCreate(pixels, dim, dim, 8, dim * 4, cs, kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
+    CGColorSpaceRelease(cs);
+    if (!ctx) return nil;
+    CGContextSetInterpolationQuality(ctx, kCGInterpolationLow);
+    CGContextDrawImage(ctx, CGRectMake(0, 0, dim, dim), image.CGImage);
+    CGContextRelease(ctx);
+
+    double bestScore = -1.0;
+    double bestR = 0.27, bestG = 0.77, bestB = 0.47;
+    double sumR = 0, sumG = 0, sumB = 0, sumW = 0;
+
+    for (size_t i = 0; i < dim * dim; i++) {
+        uint8_t a = pixels[i * 4 + 3];
+        if (a < 160) continue;
+        double r = pixels[i * 4 + 0] / 255.0;
+        double g = pixels[i * 4 + 1] / 255.0;
+        double b = pixels[i * 4 + 2] / 255.0;
+        double maxC = MAX(r, MAX(g, b));
+        double minC = MIN(r, MIN(g, b));
+        double sat = (maxC > 0.001) ? (maxC - minC) / maxC : 0.0;
+        double lum = 0.299 * r + 0.587 * g + 0.114 * b;
+        // Favor vibrant, mid-bright colors (avoid near-black/near-white borders)
+        double lumWeight = 1.0 - fabs(lum - 0.55) * 1.45;
+        if (lumWeight < 0.08) lumWeight = 0.08;
+        double weight = (sat * sat * 2.4 + 0.12) * lumWeight;
+        sumR += r * weight;
+        sumG += g * weight;
+        sumB += b * weight;
+        sumW += weight;
+        if (sat > 0.22 && lum > 0.16 && lum < 0.88 && weight > bestScore) {
+            bestScore = weight;
+            bestR = r; bestG = g; bestB = b;
+        }
+    }
+
+    UIColor *rawColor = nil;
+    if (bestScore > 0.25 && sumW > 0.001) {
+        // Blend vibrant peak with weighted average for refined anime glow
+        rawColor = [UIColor colorWithRed:(bestR * 0.65 + (sumR / sumW) * 0.35)
+                                   green:(bestG * 0.65 + (sumG / sumW) * 0.35)
+                                    blue:(bestB * 0.65 + (sumB / sumW) * 0.35)
+                                   alpha:1.0];
+    } else if (sumW > 0.001) {
+        rawColor = [UIColor colorWithRed:sumR / sumW green:sumG / sumW blue:sumB / sumW alpha:1.0];
+    }
+    if (!rawColor) return nil;
+
+    CGFloat h = 0, s = 0, v = 0, al = 1;
+    if ([rawColor getHue:&h saturation:&s brightness:&v alpha:&al]) {
+        s = (CGFloat)LCATClamp(s * 1.15, 0.28, 0.86);
+        v = (CGFloat)LCATClamp(v, 0.45, 0.92);
+        rawColor = [UIColor colorWithHue:h saturation:s brightness:v alpha:1.0];
+    }
+    if (cacheKey.length > 0) {
+        [LCATDominantColorCache() setObject:rawColor forKey:cacheKey];
+    }
+    return rawColor;
+}
+
 void LCATStyleButton(UIButton *button, LCATButtonStyle style, UIColor *primary, UIColor *textColor, BOOL isDark) {
     if (!button) return;
     button.layer.cornerCurve = kCACornerCurveContinuous;

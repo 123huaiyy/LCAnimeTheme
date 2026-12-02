@@ -2,22 +2,31 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
+FOUNDATION_EXPORT NSString *const LCATBGMStateDidChangeNotification;
+
 // Background Music Manager: MP3/AAC/WAV/M4A, single loop / shuffle, fade-in/out.
 // Strictly stops, deallocates, and deactivates audio session BEFORE any game runs.
 @interface LCATBGMManager : NSObject <NSCopying>
 + (instancetype)shared;
 - (void)reloadFromSettingsAndPlayIfForeground;
 - (void)updateVolumeLive:(CGFloat)volume;
+- (void)togglePlayPause;
 - (void)playNextTrack;
 - (void)stopImmediatelyForGameLaunch;
 - (void)suspendForBackground;
 - (void)resumeForForeground;
 - (BOOL)isPlaying;
+- (BOOL)hasValidTracks;
 - (nullable NSString *)currentTrackDisplayName;
 
 // Mascot voice playback (also stops immediately before game launch)
 - (void)playVoiceAtPath:(NSString *)fullPath;
 - (void)stopVoice;
+@end
+
+// Compact floating Liquid Glass mini BGM controller pill (play/pause + next + track title).
+@interface LCATMiniBGMPillView : UIView
+- (void)refreshAppearanceAndState;
 @end
 
 // Interactive Anime Mascot (看板娘) overlay view:

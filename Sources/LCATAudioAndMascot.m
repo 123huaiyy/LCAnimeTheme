@@ -7,6 +7,8 @@
 #import <AVFoundation/AVFoundation.h>
 #import <WebKit/WebKit.h>
 
+NSString *const LCATBGMStateDidChangeNotification = @"LCATBGMStateDidChangeNotification";
+
 #pragma mark - LCATBGMManager
 
 @interface LCATBGMManager () <AVAudioPlayerDelegate>
@@ -15,6 +17,7 @@
 @property (nonatomic, strong, nullable) NSTimer *fadeTimer;
 @property (nonatomic) NSInteger currentTrackIndex;
 @property (nonatomic) BOOL suspended;
+@property (nonatomic) BOOL userPaused;
 @end
 
 @implementation LCATBGMManager
@@ -65,8 +68,9 @@
 
 - (void)reloadFromSettingsAndPlayIfForeground {
     LCATSettingsStore *store = [LCATSettingsStore shared];
-    if (self.suspended || !store.bgmEnabled || store.ultraMinimalMode) {
-        [self stopPlayerWithFade:NO releaseSession:YES];
+    if (self.suspended || self.userPaused || !store.bgmEnabled || store.ultraMinimalMode) {
+        if (!self.userPaused) [self stopPlayerWithFade:NO releaseSession:YES];
+        [NSNotificationCenter.defaultCenter postNotificationName:LCATBGMStateDidChangeNotification object:self];
         return;
     }
     if (UIApplication.sharedApplication.applicationState == UIApplicationStateBackground) return;
@@ -107,6 +111,8 @@
     [player prepareToPlay];
     [player play];
     self.bgmPlayer = player;
+    self.userPaused = NO;
+    [NSNotificationCenter.defaultCenter postNotificationName:LCATBGMStateDidChangeNotification object:self];
 
     if (store.bgmFadeEnabled && targetVol > 0.01) {
         __weak typeof(self) weakSelf = self;
@@ -194,6 +200,7 @@
     [self.voicePlayer stop];
     self.voicePlayer = nil;
     [self deactivateAudioSession];
+    [NSNotificationCenter.defaultCenter postNotificationName:LCATBGMStateDidChangeNotification object:self];
 }
 
 - (void)suspendForBackground {
@@ -205,6 +212,25 @@
 - (void)resumeForForeground {
     self.suspended = NO;
     [self reloadFromSettingsAndPlayIfForeground];
+}
+
+- (void)togglePlayPause {
+    if (self.bgmPlayer.isPlaying) {
+        self.userPaused = YES;
+        [self.bgmPlayer pause];
+    } else if (self.bgmPlayer) {
+        self.userPaused = NO;
+        [self configureAmbientAudioSession];
+        [self.bgmPlayer play];
+    } else {
+        self.userPaused = NO;
+        [self reloadFromSettingsAndPlayIfForeground];
+    }
+    [NSNotificationCenter.defaultCenter postNotificationName:LCATBGMStateDidChangeNotification object:self];
+}
+
+- (BOOL)hasValidTracks {
+    return [self validTrackFullPaths].count > 0;
 }
 
 - (BOOL)isPlaying {
@@ -237,6 +263,99 @@
         [self.voicePlayer stop];
         self.voicePlayer = nil;
     }
+}
+
+@end
+
+#pragma mark - LCATMiniBGMPillView
+
+@interface LCATMiniBGMPillView ()
+@property (nonatomic, strong) LCATGlassView *glass;
+@property (nonatomic, strong) UIImageView *noteIcon;
+@property (nonatomic, strong) UILabel *trackLabel;
+@property (nonatomic, strong) UIButton *playPauseBtn;
+@property (nonatomic, strong) UIButton *nextBtn;
+@end
+
+@implementation LCATMiniBGMPillView
+
+- (instancetype)initWithFrame:(CGRect)frame {
+    if ((self = [super initWithFrame:frame])) {
+        self.backgroundColor = UIColor.clearColor;
+        _glass = [[LCATGlassView alloc] initWithCornerRadius:17.0];
+        _glass.interactiveGlass = YES;
+        [self addSubview:_glass];
+
+        _noteIcon = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"music.note"]];
+        _noteIcon.contentMode = UIViewContentModeScaleAspectFit;
+        [_glass.contentView addSubview:_noteIcon];
+
+        _trackLabel = [UILabel new];
+        _trackLabel.lineBreakMode = NSLineBreakByTruncatingTail;
+        [_glass.contentView addSubview:_trackLabel];
+
+        _playPauseBtn = [UIButton buttonWithType:UIButtonTypeSystem];
+        [_playPauseBtn addTarget:self action:@selector(tapPlayPause) forControlEvents:UIControlEventTouchUpInside];
+        [_glass.contentView addSubview:_playPauseBtn];
+
+        _nextBtn = [UIButton buttonWithType:UIButtonTypeSystem];
+        [_nextBtn setImage:[UIImage systemImageNamed:@"forward.end.fill"] forState:UIControlStateNormal];
+        [_nextBtn addTarget:self action:@selector(tapNext) forControlEvents:UIControlEventTouchUpInside];
+        [_glass.contentView addSubview:_nextBtn];
+
+        [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(refreshAppearanceAndState) name:LCATBGMStateDidChangeNotification object:nil];
+    }
+    return self;
+}
+
+- (void)dealloc {
+    [NSNotificationCenter.defaultCenter removeObserver:self];
+}
+
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    self.glass.frame = self.bounds;
+    CGFloat w = self.bounds.size.width;
+    CGFloat h = self.bounds.size.height;
+    self.noteIcon.frame = CGRectMake(10, (h - 14) * 0.5, 14, 14);
+    self.nextBtn.frame = CGRectMake(w - 30, 2, 26, h - 4);
+    self.playPauseBtn.frame = CGRectMake(CGRectGetMinX(self.nextBtn.frame) - 28, 2, 26, h - 4);
+    CGFloat labelX = CGRectGetMaxX(self.noteIcon.frame) + 6;
+    self.trackLabel.frame = CGRectMake(labelX, 0, MAX(20, CGRectGetMinX(self.playPauseBtn.frame) - labelX - 4), h);
+}
+
+- (void)refreshAppearanceAndState {
+    LCATSettingsStore *s = [LCATSettingsStore shared];
+    LCATBGMManager *bgm = [LCATBGMManager shared];
+    BOOL visible = s.showMiniBGMController && s.bgmEnabled && [bgm hasValidTracks] && s.layoutMode != LCATLayoutModeNativeList && !s.ultraMinimalMode;
+    self.hidden = !visible;
+    if (!visible) return;
+
+    LCATThemePreset *p = [s activePreset];
+    UIColor *primary = [s resolvedPrimaryColor];
+    UIColor *textColor = [s resolvedTextColor];
+    [self.glass applyThemeWithTint:p.cardTintColor borderColor:primary opacity:MIN(0.90, s.cardOpacity + 0.10)
+                            isDark:p.isDark glassEnabled:s.liquidGlassEnabled
+                 preferNativeGlass:s.preferNativeLiquidGlass glassIntensity:s.glassIntensity];
+
+    self.noteIcon.tintColor = primary;
+    self.playPauseBtn.tintColor = textColor;
+    self.nextBtn.tintColor = textColor;
+    NSString *title = [[bgm currentTrackDisplayName] stringByDeletingPathExtension] ?: @"背景音乐";
+    self.trackLabel.text = title;
+    self.trackLabel.font = [[LCATFontManager shared] fontOfSize:11.5 weight:UIFontWeightMedium];
+    self.trackLabel.textColor = textColor;
+    [self.playPauseBtn setImage:[UIImage systemImageNamed:bgm.isPlaying ? @"pause.fill" : @"play.fill"] forState:UIControlStateNormal];
+}
+
+- (void)tapPlayPause {
+    LCATHapticSelection();
+    [[LCATBGMManager shared] togglePlayPause];
+}
+
+- (void)tapNext {
+    LCATHapticSelection();
+    [[LCATBGMManager shared] playNextTrack];
 }
 
 @end
