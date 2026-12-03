@@ -12,6 +12,7 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, copy, nullable) NSString *version;
 @property (nonatomic, copy, nullable) NSString *dataUUID;
 @property (nonatomic, copy, nullable) NSString *tweakFolder;
+@property (nonatomic, copy, nullable) NSString *jitLaunchScriptJs;
 @property (nonatomic, copy) NSArray<NSDictionary *> *containers;
 @property (nonatomic, copy, nullable) NSString *remark;
 @property (nonatomic, strong, nullable) NSDate *lastLaunched;
@@ -34,7 +35,12 @@ NS_ASSUME_NONNULL_BEGIN
 
 // Strict host-only gate: returns NO inside any guest app, LiveProcess, or SideStore process.
 + (BOOL)isLiveContainerHostUI;
+// Host-only weak tracker on LCAppInfo -initWithBundlePath: so JIT / TweakFolder / Script toggles
+// immediately update LiveContainer's in-memory LCAppInfo and never get overwritten on launch.
++ (void)installLiveAppInfoTrackerIfAvailable;
 + (NSString *)detectedLiveContainerVersion;
++ (NSString *)currentJITEnablerDisplayName;
++ (NSString *)displayLabelForJITScript:(nullable NSString *)scriptJs;
 + (nullable NSString *)appUrlScheme;
 + (BOOL)isSecondaryLiveContainer; // Live2 / Live3 (scheme != "livecontainer")
 + (BOOL)isBuiltInSideStoreAvailable;
@@ -61,10 +67,11 @@ NS_ASSUME_NONNULL_BEGIN
          completion:(nullable void (^)(BOOL accepted, NSString * _Nullable errorMessage))completion;
 + (void)launchBuiltInSideStoreWithCompletion:(nullable void (^)(BOOL accepted, NSString * _Nullable errorMessage))completion;
 
-// App visibility / tweak folder / JIT / uninstall / sort mirroring (safe wrappers)
+// App visibility / tweak folder / JIT / uninstall / sort mirroring (safe wrappers with live LCAppInfo RAM sync)
 + (BOOL)setEntry:(LCATAppEntry *)entry hidden:(BOOL)hidden error:(NSError * _Nullable * _Nullable)error;
 + (BOOL)setEntry:(LCATAppEntry *)entry tweakFolder:(nullable NSString *)tweakFolder error:(NSError * _Nullable * _Nullable)error;
 + (BOOL)setEntry:(LCATAppEntry *)entry jitNeeded:(BOOL)jitNeeded error:(NSError * _Nullable * _Nullable)error;
++ (BOOL)setEntry:(LCATAppEntry *)entry jitLaunchScriptJs:(nullable NSString *)scriptJs error:(NSError * _Nullable * _Nullable)error;
 + (NSArray<NSString *> *)availableTweakFolders;
 + (BOOL)uninstallEntry:(LCATAppEntry *)entry deleteContainers:(BOOL)deleteContainers error:(NSError * _Nullable * _Nullable)error;
 + (void)syncCustomSortOrderToLiveContainerIfEnabled:(NSArray<LCATAppEntry *> *)orderedEntries;

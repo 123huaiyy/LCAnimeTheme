@@ -8,6 +8,7 @@ NS_ASSUME_NONNULL_BEGIN
 // detail backdrop, theme color, bio) stored strictly inside LCAnimeTheme plugin storage without
 // ever modifying original IPA, Bundle ID, or game save data.
 @interface LCATGameDetailEditorViewController : UITableViewController
+@property (nonatomic, copy, nullable) void (^onStateChanged)(void);
 - (instancetype)initWithAppEntry:(LCATAppEntry *)entry
                   onLaunchAction:(nullable void (^)(NSString * _Nullable containerUUID, NSNumber * _Nullable forceJIT))launchAction;
 @end

@@ -8,6 +8,7 @@
 #import "LCATAppCells.h"
 #import "LCATGameDetailEditor.h"
 #import "LCATGameDetailSheet.h"
+#import "LCATJITManagerViewController.h"
 #import "LCATGameControllerNavigator.h"
 #import "LCATSettingsViewController.h"
 #import "LCATSpringBoardUI.h"
@@ -50,6 +51,7 @@ static void LCATCollectNativeSearchFields(UIView *view, UIView *skip, NSMutableA
 @property (nonatomic, strong) UIButton *nativeButton;
 @property (nonatomic, strong) UIButton *layoutButton;
 @property (nonatomic, strong) UIButton *sortButton;
+@property (nonatomic, strong) UIButton *jitButton;
 @property (nonatomic, strong) UIButton *sideStoreButton;
 @property (nonatomic, strong) UIButton *settingsButton;
 @property (nonatomic, strong) UIButton *doneEditingButton;
@@ -97,6 +99,7 @@ static void LCATCollectNativeSearchFields(UIView *view, UIView *skip, NSMutableA
 @property (nonatomic) LCATLayoutMode lastEffectiveLayout;
 
 @property (nonatomic, strong, nullable) LCATAppEntry *pendingQuickIconEntry;
+@property (nonatomic, strong, nullable) LCATAppEntry *pendingJITScriptEntry;
 @property (nonatomic, strong, nullable) id nativeSearchObserver;
 @end
 
@@ -149,6 +152,14 @@ static void LCATCollectNativeSearchFields(UIView *view, UIView *skip, NSMutableA
     [self.sortButton setImage:[UIImage systemImageNamed:@"arrow.up.arrow.down"] forState:UIControlStateNormal];
     self.sortButton.showsMenuAsPrimaryAction = YES;
     [self.headerGlassBar.contentView addSubview:self.sortButton];
+
+    self.jitButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    [self.jitButton setImage:[UIImage systemImageNamed:@"bolt.fill"] forState:UIControlStateNormal];
+    [self.jitButton setTitle:@" JIT" forState:UIControlStateNormal];
+    self.jitButton.titleLabel.font = [UIFont systemFontOfSize:13 weight:UIFontWeightBold];
+    self.jitButton.accessibilityLabel = @"JIT 快捷开关";
+    [self.jitButton addTarget:self action:@selector(openJITManager) forControlEvents:UIControlEventTouchUpInside];
+    [self.headerGlassBar.contentView addSubview:self.jitButton];
 
     self.sideStoreButton = [UIButton buttonWithType:UIButtonTypeSystem];
     [self.sideStoreButton setImage:[UIImage systemImageNamed:@"arrow.triangle.2.circlepath.circle.fill"] forState:UIControlStateNormal];
@@ -500,24 +511,32 @@ static void LCATCollectNativeSearchFields(UIView *view, UIView *skip, NSMutableA
     CGFloat w = self.headerGlassBar.bounds.size.width;
     CGFloat h = self.headerGlassBar.bounds.size.height;
     BOOL compact = (w < 345.0);
-    CGFloat pad = compact ? 4.0 : 6.0;
-    CGFloat gap = compact ? 3.0 : 5.0;
+    BOOL showJITTitle = (w >= 364.0);
+    CGFloat pad = compact ? 4.0 : 5.0;
+    CGFloat gap = compact ? 3.0 : 4.0;
     CGFloat btnH = h - 8.0;
     CGFloat y = 4.0;
 
-    CGFloat nativeW = compact ? 58.0 : 66.0;
-    CGFloat layoutW = compact ? 58.0 : 66.0;
-    CGFloat iconBtnW = compact ? 30.0 : 34.0;
-    CGFloat settingsW = compact ? 88.0 : 98.0;
+    CGFloat nativeW = compact ? 56.0 : 62.0;
+    CGFloat layoutW = compact ? 56.0 : 62.0;
+    CGFloat iconBtnW = compact ? 28.0 : 30.0;
+    CGFloat jitW = showJITTitle ? 52.0 : iconBtnW;
+    CGFloat settingsW = compact ? 84.0 : 94.0;
+
+    [self.jitButton setTitle:showJITTitle ? @" JIT" : @"" forState:UIControlStateNormal];
 
     self.nativeButton.frame = CGRectMake(pad, y, nativeW, btnH);
     self.layoutButton.frame = CGRectMake(CGRectGetMaxX(self.nativeButton.frame) + gap, y, layoutW, btnH);
     self.sortButton.frame = CGRectMake(CGRectGetMaxX(self.layoutButton.frame) + gap, y, iconBtnW, btnH);
     self.settingsButton.frame = CGRectMake(MAX(pad, w - settingsW - pad), y, settingsW, btnH);
     self.doneEditingButton.frame = CGRectMake(MAX(pad, w - 66.0 - pad), y, 66.0, btnH);
+
+    CGFloat rightEdge = CGRectGetMinX(self.settingsButton.frame) - gap;
     if (!self.sideStoreButton.hidden) {
-        self.sideStoreButton.frame = CGRectMake(CGRectGetMinX(self.settingsButton.frame) - iconBtnW - gap, y, iconBtnW, btnH);
+        self.sideStoreButton.frame = CGRectMake(rightEdge - iconBtnW, y, iconBtnW, btnH);
+        rightEdge = CGRectGetMinX(self.sideStoreButton.frame) - gap;
     }
+    self.jitButton.frame = CGRectMake(MAX(CGRectGetMaxX(self.sortButton.frame) + gap, rightEdge - jitW), y, jitW, btnH);
 }
 
 - (void)layoutConsoleDock {
@@ -613,6 +632,8 @@ static void LCATCollectNativeSearchFields(UIView *view, UIView *skip, NSMutableA
     LCATStyleButton(self.nativeButton, s.buttonStyle, primary, textColor, preset.isDark);
     LCATStyleButton(self.layoutButton, s.buttonStyle, primary, textColor, preset.isDark);
     LCATStyleButton(self.sortButton, s.buttonStyle, primary, textColor, preset.isDark);
+    LCATStyleButton(self.jitButton, s.buttonStyle, [UIColor colorWithRed:0.94 green:0.55 blue:0.18 alpha:1.0], textColor, preset.isDark);
+    self.jitButton.tintColor = [UIColor colorWithRed:0.94 green:0.55 blue:0.18 alpha:1.0];
     LCATStyleButton(self.sideStoreButton, s.buttonStyle, primary, textColor, preset.isDark);
     LCATStyleButton(self.settingsButton, s.buttonStyle, primary, textColor, preset.isDark);
     LCATStyleButton(self.consoleLaunchBtn, s.buttonStyle, primary, textColor, preset.isDark);
@@ -1231,6 +1252,34 @@ static void LCATCollectNativeSearchFields(UIView *view, UIView *skip, NSMutableA
     [self presentViewController:al animated:YES completion:nil];
 }
 
+- (void)openJITManager {
+    if (self.presentedViewController) return;
+    LCATHapticImpact(UIImpactFeedbackStyleLight, 0.65);
+    LCATAnimateButtonGlow(self.jitButton, [UIColor colorWithRed:0.94 green:0.55 blue:0.18 alpha:1.0]);
+    [self refreshApps];
+
+    LCATJITManagerViewController *jitVC = [[LCATJITManagerViewController alloc] initWithEntries:self.entries];
+    __weak typeof(self) weakSelf = self;
+    jitVC.onJITStateChanged = ^{
+        [weakSelf refreshApps];
+    };
+    jitVC.onLaunchApp = ^(LCATAppEntry *entry, NSNumber * _Nullable forceJIT) {
+        [weakSelf launchEntryWithOptionalFlash:entry containerUUID:nil forceJIT:forceJIT];
+    };
+
+    UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:jitVC];
+    nav.modalPresentationStyle = UIModalPresentationPageSheet;
+    if (nav.sheetPresentationController) {
+        nav.sheetPresentationController.detents = @[
+            [UISheetPresentationControllerDetent mediumDetent],
+            [UISheetPresentationControllerDetent largeDetent]
+        ];
+        nav.sheetPresentationController.selectedDetentIdentifier = UISheetPresentationControllerDetentIdentifierLarge;
+        nav.sheetPresentationController.prefersGrabberVisible = YES;
+    }
+    [self presentViewController:nav animated:YES completion:nil];
+}
+
 - (void)openSideStore {
     LCATHapticImpact(UIImpactFeedbackStyleMedium, 0.65);
     LCATAnimateButtonGlow(self.sideStoreButton, [LCATSettingsStore.shared resolvedPrimaryColor]);
@@ -1457,6 +1506,9 @@ static void LCATCollectNativeSearchFields(UIView *view, UIView *skip, NSMutableA
     } onPickCategory:^{
         [weakSelf assignCategoryForEntry:entry];
     }];
+    detail.onStateChanged = ^{
+        [weakSelf refreshApps];
+    };
     detail.modalPresentationStyle = UIModalPresentationPageSheet;
     if (detail.sheetPresentationController) {
         detail.sheetPresentationController.detents = @[[UISheetPresentationControllerDetent largeDetent]];
@@ -1471,6 +1523,7 @@ static void LCATCollectNativeSearchFields(UIView *view, UIView *skip, NSMutableA
     BOOL editing = self.jiggleEditMode;
     self.doneEditingButton.hidden = !editing;
     self.settingsButton.hidden = editing;
+    self.jitButton.hidden = editing;
     self.sideStoreButton.hidden = editing || ![LCATHostBridge isBuiltInSideStoreAvailable];
 }
 
@@ -1591,26 +1644,50 @@ static void LCATCollectNativeSearchFields(UIView *view, UIView *skip, NSMutableA
     NSString *title = cfg.customDisplayName.length ? cfg.customDisplayName : entry.originalName;
     __weak typeof(self) weakSelf = self;
 
-    // Group 1: Quick Launch & Detail Sheet
+    // Group 1: Quick Launch, Persistent JIT Toggle & Detail Sheet
     UIAction *launchAct = [UIAction actionWithTitle:@"立即启动"
                                               image:[UIImage systemImageNamed:@"play.fill"]
                                          identifier:nil
                                             handler:^(UIAction *a) {
         [weakSelf launchEntryWithOptionalFlash:entry containerUUID:nil forceJIT:nil];
     }];
-    UIAction *jitAct = [UIAction actionWithTitle:@"以 JIT 模式启动"
+    NSString *jitToggleTitle = entry.is32Bit
+        ? @"默认 JIT：已开启（32位必需）"
+        : (entry.isJITNeeded ? @"关闭默认 JIT（当前已开）" : @"开启默认 JIT（当前已关）");
+    UIAction *jitToggle = [UIAction actionWithTitle:jitToggleTitle
+                                              image:[UIImage systemImageNamed:entry.isJITNeeded ? @"bolt.circle.fill" : @"bolt.slash.circle"]
+                                         identifier:nil
+                                            handler:^(UIAction *a) {
+        NSError *err = nil;
+        BOOL nextJIT = !entry.isJITNeeded;
+        if ([LCATHostBridge setEntry:entry jitNeeded:nextJIT error:&err]) {
+            LCATHapticSelection();
+            [weakSelf refreshApps];
+            [LCATToastBannerView showInView:weakSelf.view
+                                 symbolName:nextJIT ? @"bolt.fill" : @"bolt.slash"
+                                    message:nextJIT ? [NSString stringWithFormat:@"已开启「%@」默认 JIT（立即生效）", title]
+                                                    : [NSString stringWithFormat:@"已关闭「%@」默认 JIT（立即生效）", title]];
+        } else {
+            [weakSelf showAlertTitle:@"无法切换 JIT" message:err.localizedDescription ?: @"写入 LCAppInfo.plist 失败"];
+        }
+    }];
+    jitToggle.state = entry.isJITNeeded ? UIMenuElementStateOn : UIMenuElementStateOff;
+    if (entry.is32Bit) {
+        jitToggle.attributes = UIMenuElementAttributesDisabled;
+    }
+    UIAction *jitAct = [UIAction actionWithTitle:@"单次以 JIT 启动"
                                            image:[UIImage systemImageNamed:@"bolt.fill"]
                                       identifier:nil
                                          handler:^(UIAction *a) {
         [weakSelf launchEntryWithOptionalFlash:entry containerUUID:nil forceJIT:@YES];
     }];
-    UIAction *detailAct = [UIAction actionWithTitle:@"游戏详情"
+    UIAction *detailAct = [UIAction actionWithTitle:@"游戏详情与设置"
                                               image:[UIImage systemImageNamed:@"info.circle"]
                                          identifier:nil
                                             handler:^(UIAction *a) {
         [weakSelf openGameDetailSheetForEntry:entry];
     }];
-    UIMenu *launchGroup = [UIMenu menuWithTitle:@"" image:nil identifier:nil options:UIMenuOptionsDisplayInline children:@[launchAct, jitAct, detailAct]];
+    UIMenu *launchGroup = [UIMenu menuWithTitle:@"" image:nil identifier:nil options:UIMenuOptionsDisplayInline children:@[launchAct, jitToggle, jitAct, detailAct]];
 
     // Group 2: SpringBoard Organize + Appearance + Categories
     NSMutableArray<UIMenuElement *> *orgItems = [NSMutableArray array];
@@ -1731,21 +1808,60 @@ static void LCATCollectNativeSearchFields(UIView *view, UIView *skip, NSMutableA
                                        options:0
                                       children:tweakActions]];
 
-    // Direct default JIT toggle
-    UIAction *jitToggle = [UIAction actionWithTitle:entry.isJITNeeded ? @"默认带 JIT 启动：已开启" : @"默认带 JIT 启动：已关闭"
-                                              image:[UIImage systemImageNamed:entry.isJITNeeded ? @"bolt.fill" : @"bolt.slash"]
-                                         identifier:nil
-                                            handler:^(UIAction *a) {
-        NSError *err = nil;
-        BOOL nextJIT = !entry.isJITNeeded;
-        if ([LCATHostBridge setEntry:entry jitNeeded:nextJIT error:&err]) {
-            [weakSelf refreshApps];
-            [LCATToastBannerView showInView:weakSelf.view
-                                 symbolName:nextJIT ? @"bolt.fill" : @"bolt.slash"
-                                    message:nextJIT ? [NSString stringWithFormat:@"已为「%@」开启默认 JIT", title] : [NSString stringWithFormat:@"已关闭「%@」默认 JIT", title]];
-        }
-    }];
-    [fileItems addObject:jitToggle];
+    // Direct JIT Launch Script selector (for non-32-bit apps)
+    if (!entry.is32Bit) {
+        NSString *curScript = entry.jitLaunchScriptJs ?: @"";
+        UIAction *defScript = [UIAction actionWithTitle:@"默认 (universal.js)"
+                                                  image:[UIImage systemImageNamed:@"sparkles"]
+                                             identifier:nil
+                                                handler:^(UIAction *a) {
+            if ([LCATHostBridge setEntry:entry jitLaunchScriptJs:nil error:nil]) {
+                [weakSelf refreshApps];
+                [LCATToastBannerView showInView:weakSelf.view symbolName:@"doc.text.fill" message:@"JIT 脚本已设为默认 (universal.js)"];
+            }
+        }];
+        defScript.state = (curScript.length == 0) ? UIMenuElementStateOn : UIMenuElementStateOff;
+
+        UIAction *univScript = [UIAction actionWithTitle:@"universal.js"
+                                                   image:[UIImage systemImageNamed:@"doc.text"]
+                                              identifier:nil
+                                                 handler:^(UIAction *a) {
+            if ([LCATHostBridge setEntry:entry jitLaunchScriptJs:@"/Frameworks/StikJIT.framework/universal.js" error:nil]) {
+                [weakSelf refreshApps];
+                [LCATToastBannerView showInView:weakSelf.view symbolName:@"doc.text.fill" message:@"JIT 脚本已设为 universal.js"];
+            }
+        }];
+        univScript.state = [curScript isEqualToString:@"/Frameworks/StikJIT.framework/universal.js"] ? UIMenuElementStateOn : UIMenuElementStateOff;
+
+        UIAction *legacyScript = [UIAction actionWithTitle:@"legacy.js"
+                                                     image:[UIImage systemImageNamed:@"doc.text"]
+                                                identifier:nil
+                                                   handler:^(UIAction *a) {
+            if ([LCATHostBridge setEntry:entry jitLaunchScriptJs:@"/Frameworks/StikJIT.framework/legacy.js" error:nil]) {
+                [weakSelf refreshApps];
+                [LCATToastBannerView showInView:weakSelf.view symbolName:@"doc.text.fill" message:@"JIT 脚本已设为 legacy.js"];
+            }
+        }];
+        legacyScript.state = [curScript isEqualToString:@"/Frameworks/StikJIT.framework/legacy.js"] ? UIMenuElementStateOn : UIMenuElementStateOff;
+
+        UIAction *importScript = [UIAction actionWithTitle:@"从「文件」导入自定义 .js…"
+                                                     image:[UIImage systemImageNamed:@"folder.badge.plus"]
+                                                identifier:nil
+                                                   handler:^(UIAction *a) {
+            weakSelf.pendingJITScriptEntry = entry;
+            UIDocumentPickerViewController *doc = [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[UTTypeJavaScript] asCopy:YES];
+            doc.allowsMultipleSelection = NO;
+            doc.delegate = weakSelf;
+            [weakSelf presentViewController:doc animated:YES completion:nil];
+        }];
+
+        NSString *scriptMenuTitle = [NSString stringWithFormat:@"JIT 脚本：%@", [LCATHostBridge displayLabelForJITScript:entry.jitLaunchScriptJs]];
+        [fileItems addObject:[UIMenu menuWithTitle:scriptMenuTitle
+                                             image:[UIImage systemImageNamed:@"doc.text"]
+                                        identifier:nil
+                                           options:0
+                                          children:@[defScript, univScript, legacyScript, importScript]]];
+    }
 
     if (entry.containers.count > 1) {
         NSMutableArray<UIAction *> *cActs = [NSMutableArray array];
@@ -2055,12 +2171,26 @@ static void LCATCollectNativeSearchFields(UIView *view, UIView *skip, NSMutableA
 
 - (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
     NSURL *url = urls.firstObject;
+    if (self.pendingJITScriptEntry) {
+        LCATAppEntry *scriptEntry = self.pendingJITScriptEntry;
+        self.pendingJITScriptEntry = nil;
+        if (!url) return;
+        NSData *data = [NSData dataWithContentsOfURL:url];
+        if (!data.length) return;
+        NSString *b64 = [data base64EncodedStringWithOptions:0];
+        if ([LCATHostBridge setEntry:scriptEntry jitLaunchScriptJs:b64 error:nil]) {
+            [self refreshApps];
+            [LCATToastBannerView showInView:self.view symbolName:@"doc.text.fill" message:[NSString stringWithFormat:@"已导入 JIT 脚本「%@」", url.lastPathComponent]];
+        }
+        return;
+    }
     UIImage *img = url ? [UIImage imageWithContentsOfFile:url.path] : nil;
     [self saveQuickCustomIconImage:img];
 }
 
 - (void)documentPickerWasCancelled:(UIDocumentPickerViewController *)controller {
     self.pendingQuickIconEntry = nil;
+    self.pendingJITScriptEntry = nil;
 }
 
 - (void)openDataFolderForEntry:(LCATAppEntry *)entry {
@@ -2107,6 +2237,9 @@ static void LCATCollectNativeSearchFields(UIView *view, UIView *skip, NSMutableA
     LCATGameDetailEditorViewController *ed = [[LCATGameDetailEditorViewController alloc] initWithAppEntry:entry onLaunchAction:^(NSString * _Nullable containerUUID, NSNumber * _Nullable forceJIT) {
         [weakSelf launchEntryWithOptionalFlash:entry containerUUID:containerUUID forceJIT:forceJIT];
     }];
+    ed.onStateChanged = ^{
+        [weakSelf refreshApps];
+    };
     UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:ed];
     nav.modalPresentationStyle = UIModalPresentationPageSheet;
     [self presentViewController:nav animated:YES completion:nil];

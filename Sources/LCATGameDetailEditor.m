@@ -46,7 +46,7 @@ typedef NS_ENUM(NSInteger, LCATGameAssetSlot) {
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
     switch (section) {
-        case 0: return 4; // Quick Launch / JIT Launch / Container Launch / Open Data Folder
+        case 0: return 5; // Quick Launch / Default JIT Switch / One-shot JIT Launch / Container Launch / Open Data Folder
         case 1: return 3; // Custom Display Name / Game Bio / Theme Color
         case 2: return 4; // Icon / Portrait Cover / Landscape Cover / Detail Background
         case 3: return 1; // Reset Game Overrides
@@ -76,11 +76,23 @@ typedef NS_ENUM(NSInteger, LCATGameAssetSlot) {
             cell.imageView.tintColor = [LCATSettingsStore.shared resolvedPrimaryColor];
             cell.detailTextLabel.text = self.entry.isShared ? @"共享应用" : @"私有应用";
         } else if (indexPath.row == 1) {
-            cell.textLabel.text = @"以 JIT 模式启动";
+            cell.selectionStyle = UITableViewCellSelectionStyleNone;
+            cell.accessoryType = UITableViewCellAccessoryNone;
+            cell.textLabel.text = self.entry.is32Bit ? @"默认以 JIT 启动（32位必需）" : @"默认以 JIT 启动";
+            cell.imageView.image = [UIImage systemImageNamed:@"bolt.circle.fill"];
+            cell.imageView.tintColor = UIColor.systemOrangeColor;
+            UISwitch *sw = [UISwitch new];
+            sw.on = self.entry.isJITNeeded;
+            sw.enabled = !self.entry.is32Bit;
+            sw.onTintColor = [UIColor colorWithRed:0.94 green:0.55 blue:0.18 alpha:1.0];
+            [sw addTarget:self action:@selector(defaultJITSwitchChanged:) forControlEvents:UIControlEventValueChanged];
+            cell.accessoryView = sw;
+        } else if (indexPath.row == 2) {
+            cell.textLabel.text = @"单次以 JIT 模式启动";
             cell.imageView.image = [UIImage systemImageNamed:@"bolt.fill"];
             cell.imageView.tintColor = UIColor.systemOrangeColor;
-            cell.detailTextLabel.text = self.entry.isJITNeeded ? @"已标记需 JIT" : @"临时强制 JIT";
-        } else if (indexPath.row == 2) {
+            cell.detailTextLabel.text = self.entry.isJITNeeded ? @"已开默认 JIT" : @"临时强制 JIT";
+        } else if (indexPath.row == 3) {
             cell.textLabel.text = @"选择数据容器启动";
             cell.imageView.image = [UIImage systemImageNamed:@"shippingbox.fill"];
             cell.detailTextLabel.text = [NSString stringWithFormat:@"%lu 个容器", (unsigned long)self.entry.containers.count];
@@ -138,10 +150,12 @@ typedef NS_ENUM(NSInteger, LCATGameAssetSlot) {
                 if (self.launchAction) self.launchAction(nil, nil);
             }];
         } else if (indexPath.row == 1) {
+            return;
+        } else if (indexPath.row == 2) {
             [self dismissViewControllerAnimated:YES completion:^{
                 if (self.launchAction) self.launchAction(nil, @YES);
             }];
-        } else if (indexPath.row == 2) {
+        } else if (indexPath.row == 3) {
             [self pickContainerToLaunch];
         } else {
             [LCATHostBridge openDataFolderForEntry:self.entry containerUUID:nil completion:^(BOOL opened, NSString * _Nullable message, NSString * _Nullable folderPath) {
@@ -174,6 +188,23 @@ typedef NS_ENUM(NSInteger, LCATGameAssetSlot) {
         [[LCATSettingsStore shared] resetGameConfigForStorageKey:self.entry.storageKey];
         self.config = [[LCATSettingsStore shared] gameConfigForStorageKey:self.entry.storageKey];
         [self.tableView reloadData];
+    }
+}
+
+- (void)defaultJITSwitchChanged:(UISwitch *)sw {
+    BOOL nextJIT = sw.on;
+    NSError *err = nil;
+    if ([LCATHostBridge setEntry:self.entry jitNeeded:nextJIT error:&err]) {
+        LCATHapticSelection();
+        if (self.onStateChanged) self.onStateChanged();
+        [self.tableView reloadData];
+    } else {
+        sw.on = !nextJIT;
+        UIAlertController *al = [UIAlertController alertControllerWithTitle:@"无法切换 JIT"
+                                                                    message:err.localizedDescription ?: @"写入失败"
+                                                             preferredStyle:UIAlertControllerStyleAlert];
+        [al addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleCancel handler:nil]];
+        [self presentViewController:al animated:YES completion:nil];
     }
 }
 

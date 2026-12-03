@@ -12,6 +12,29 @@
 static NSString *LCATCachedLCVersion = nil;
 static NSCache<NSString *, UIImage *> *LCATNativeIconCache = nil;
 static dispatch_queue_t LCATIconWorkQueue = nil;
+static NSLock *LCATAppInfoLock = nil;
+static NSHashTable<id> *LCATLiveAppInfos = nil;
+
+typedef void * (*LCATRawInitIMP)(void *, SEL, __unsafe_unretained NSString *);
+static LCATRawInitIMP LCATOrigAppInfoInitIMP = NULL;
+
+// Raw void* trampoline preserves exact ARC +1 consumed/retained semantics of -initWithBundlePath:
+static void *LCATTrackedAppInfoInit(void *selfPtr, SEL _cmd, __unsafe_unretained NSString *bundlePath) {
+    void *result = LCATOrigAppInfoInitIMP ? LCATOrigAppInfoInitIMP(selfPtr, _cmd, bundlePath) : selfPtr;
+    if (result && LCATAppInfoLock && LCATLiveAppInfos) {
+        __unsafe_unretained id obj = (__bridge id)result;
+        [LCATAppInfoLock lock];
+        [LCATLiveAppInfos addObject:obj];
+        [LCATAppInfoLock unlock];
+    }
+    return result;
+}
+
+static NSString *LCATCanonicalPath(NSString *path) {
+    if (path.length == 0) return @"";
+    NSURL *u = [NSURL fileURLWithPath:path];
+    return u.URLByResolvingSymlinksInPath.path ?: path.stringByStandardizingPath;
+}
 
 static id LCATSendId(id target, NSString *selectorName) {
     if (!target) return nil;
@@ -78,8 +101,76 @@ static NSString *LCATSafeString(id val) {
     return YES;
 }
 
++ (void)installLiveAppInfoTrackerIfAvailable {
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        LCATAppInfoLock = [NSLock new];
+        LCATLiveAppInfos = [NSHashTable weakObjectsHashTable];
+        Class cls = NSClassFromString(@"LCAppInfo");
+        if (!cls) return;
+        SEL initSel = NSSelectorFromString(@"initWithBundlePath:");
+        Method m = class_getInstanceMethod(cls, initSel);
+        if (!m) return;
+        IMP cur = method_getImplementation(m);
+        if (!cur || cur == (IMP)LCATTrackedAppInfoInit) return;
+        LCATOrigAppInfoInitIMP = (LCATRawInitIMP)cur;
+        method_setImplementation(m, (IMP)LCATTrackedAppInfoInit);
+        LCATLog(@"Installed lightweight LCAppInfo weak instance tracker for instant JIT/Tweak sync");
+    });
+}
+
++ (NSArray<id> *)liveAppInfosMatchingEntry:(LCATAppEntry *)entry {
+    if (!entry.bundleURL.path.length || !LCATAppInfoLock || !LCATLiveAppInfos) return @[];
+    NSString *targetRaw = entry.bundleURL.path.stringByStandardizingPath;
+    NSString *targetCanon = LCATCanonicalPath(entry.bundleURL.path);
+    NSMutableArray<id> *matches = [NSMutableArray array];
+    [LCATAppInfoLock lock];
+    NSArray<id> *snapshot = LCATLiveAppInfos.allObjects;
+    [LCATAppInfoLock unlock];
+    for (id obj in snapshot) {
+        NSString *bp = LCATSafeString(LCATSendId(obj, @"bundlePath"));
+        if (bp.length == 0) continue;
+        if ([bp.stringByStandardizingPath isEqualToString:targetRaw] ||
+            [LCATCanonicalPath(bp) isEqualToString:targetCanon]) {
+            [matches addObject:obj];
+        }
+    }
+    return matches;
+}
+
 + (NSString *)detectedLiveContainerVersion {
     return LCATCachedLCVersion ?: @"unknown";
+}
+
++ (NSString *)currentJITEnablerDisplayName {
+    NSUserDefaults *group = [self appGroupDefaults];
+    id rawObj = [group objectForKey:@"LCJITEnablerType"];
+    if (!rawObj) {
+        NSString *stikFw = [NSBundle.mainBundle.bundlePath stringByAppendingPathComponent:@"Frameworks/StikJIT.framework"];
+        if ([NSFileManager.defaultManager fileExistsAtPath:stikFw]) {
+            return @"内置 StikJIT";
+        }
+        return @"StikDebug / 默认";
+    }
+    NSInteger raw = [group integerForKey:@"LCJITEnablerType"];
+    switch (raw) {
+        case 0: return @"SideJITServer / JITStreamer 2.0";
+        case 1: return @"StikDebug (外置)";
+        case 2: return @"JITStreamer-EB";
+        case 3: return @"StikDebug (LiveContainer 内)";
+        case 4: return @"SideStore";
+        case 5: return @"StosDebug";
+        case 6: return @"StosDebug (LiveContainer 内)";
+        case 7: return @"内置 StikJIT (免跳转)";
+        default: return [NSString stringWithFormat:@"JIT 引擎 #%ld", (long)raw];
+    }
+}
+
++ (NSString *)displayLabelForJITScript:(nullable NSString *)scriptJs {
+    if (scriptJs.length == 0) return @"默认 (universal.js)";
+    if ([scriptJs isEqualToString:@"/Frameworks/StikJIT.framework/universal.js"]) return @"universal.js";
+    if ([scriptJs isEqualToString:@"/Frameworks/StikJIT.framework/legacy.js"]) return @"legacy.js";
+    return @"自定义脚本 (.js)";
 }
 
 + (nullable NSString *)appUrlScheme {
@@ -223,6 +314,7 @@ static NSString *LCATSafeString(id val) {
             entry.version = LCATSafeString(info[@"CFBundleShortVersionString"]) ?: LCATSafeString(info[@"CFBundleVersion"]);
             entry.dataUUID = LCATSafeString(meta[@"LCDataUUID"]);
             entry.tweakFolder = LCATSafeString(meta[@"LCTweakFolder"]);
+            entry.jitLaunchScriptJs = LCATSafeString(meta[@"jitLaunchScriptJs"]);
             entry.remark = LCATSafeString(meta[@"remark"]);
             if ([meta[@"lastLaunched"] isKindOfClass:NSDate.class]) {
                 entry.lastLaunched = meta[@"lastLaunched"];
@@ -362,8 +454,16 @@ static NSString *LCATSafeString(id val) {
     if (containerUUID.length > 0) {
         [items addObject:[NSURLQueryItem queryItemWithName:@"container-folder-name" value:containerUUID]];
     }
-    if (forceJIT != nil) {
-        [items addObject:[NSURLQueryItem queryItemWithName:@"jit" value:forceJIT.boolValue ? @"true" : @"false"]];
+    NSNumber *effectiveForceJIT = forceJIT;
+    if (effectiveForceJIT == nil && !entry.is32Bit) {
+        // Belt-and-suspenders: if live LCAppInfo wasn't captured for this entry, pass &jit=true/false
+        // so LiveContainer's launchAppWithBundleId still obeys the user's toggled JIT preference.
+        if ([self liveAppInfosMatchingEntry:entry].count == 0) {
+            effectiveForceJIT = @(entry.isJITNeeded);
+        }
+    }
+    if (effectiveForceJIT != nil) {
+        [items addObject:[NSURLQueryItem queryItemWithName:@"jit" value:effectiveForceJIT.boolValue ? @"true" : @"false"]];
     }
     comp.queryItems = items;
     NSURL *launchURL = comp.URL;
@@ -406,40 +506,123 @@ static NSString *LCATSafeString(id val) {
 
 + (BOOL)setEntry:(LCATAppEntry *)entry hidden:(BOOL)hidden error:(NSError **)error {
     if (!entry.bundleURL) return NO;
+    BOOL syncedLive = NO;
+    SEL sel = NSSelectorFromString(@"setIsHidden:");
+    for (id infoObj in [self liveAppInfosMatchingEntry:entry]) {
+        if ([infoObj respondsToSelector:sel]) {
+            @try {
+                ((void (*)(id, SEL, BOOL))objc_msgSend)(infoObj, sel, hidden);
+                syncedLive = YES;
+            } @catch (__unused NSException *ex) {}
+        }
+    }
     NSURL *metaURL = [entry.bundleURL URLByAppendingPathComponent:@"LCAppInfo.plist"];
     NSMutableDictionary *meta = [[NSDictionary dictionaryWithContentsOfURL:metaURL] mutableCopy] ?: [NSMutableDictionary dictionary];
-    meta[@"isHidden"] = @(hidden);
-    NSData *data = [NSPropertyListSerialization dataWithPropertyList:meta format:NSPropertyListBinaryFormat_v1_0 options:0 error:error];
-    if (!data) return NO;
-    return [data writeToURL:metaURL options:NSDataWritingAtomic error:error];
+    if (!syncedLive || [meta[@"isHidden"] boolValue] != hidden) {
+        meta[@"isHidden"] = @(hidden);
+        NSData *data = [NSPropertyListSerialization dataWithPropertyList:meta format:NSPropertyListBinaryFormat_v1_0 options:0 error:error];
+        if (!data) return NO;
+        if (![data writeToURL:metaURL options:NSDataWritingAtomic error:error]) return NO;
+    }
+    entry.isHidden = hidden;
+    return YES;
 }
 
 + (BOOL)setEntry:(LCATAppEntry *)entry tweakFolder:(nullable NSString *)tweakFolder error:(NSError **)error {
     if (!entry.bundleURL) return NO;
+    NSString *normalized = tweakFolder.length > 0 ? tweakFolder : nil;
+    BOOL syncedLive = NO;
+    SEL sel = NSSelectorFromString(@"setTweakFolder:");
+    for (id infoObj in [self liveAppInfosMatchingEntry:entry]) {
+        if ([infoObj respondsToSelector:sel]) {
+            @try {
+                ((void (*)(id, SEL, id))objc_msgSend)(infoObj, sel, normalized);
+                syncedLive = YES;
+            } @catch (__unused NSException *ex) {}
+        }
+    }
     NSURL *metaURL = [entry.bundleURL URLByAppendingPathComponent:@"LCAppInfo.plist"];
     NSMutableDictionary *meta = [[NSDictionary dictionaryWithContentsOfURL:metaURL] mutableCopy] ?: [NSMutableDictionary dictionary];
-    if (tweakFolder.length > 0) {
-        meta[@"LCTweakFolder"] = tweakFolder;
-    } else {
-        [meta removeObjectForKey:@"LCTweakFolder"];
+    NSString *diskVal = LCATSafeString(meta[@"LCTweakFolder"]);
+    BOOL matchesDisk = (normalized == nil && diskVal.length == 0) || (normalized != nil && [diskVal isEqualToString:normalized]);
+    if (!syncedLive || !matchesDisk) {
+        if (normalized.length > 0) {
+            meta[@"LCTweakFolder"] = normalized;
+        } else {
+            [meta removeObjectForKey:@"LCTweakFolder"];
+        }
+        NSData *data = [NSPropertyListSerialization dataWithPropertyList:meta format:NSPropertyListBinaryFormat_v1_0 options:0 error:error];
+        if (!data) return NO;
+        if (![data writeToURL:metaURL options:NSDataWritingAtomic error:error]) return NO;
     }
-    NSData *data = [NSPropertyListSerialization dataWithPropertyList:meta format:NSPropertyListBinaryFormat_v1_0 options:0 error:error];
-    if (!data) return NO;
-    BOOL ok = [data writeToURL:metaURL options:NSDataWritingAtomic error:error];
-    if (ok) entry.tweakFolder = tweakFolder.length > 0 ? tweakFolder : nil;
-    return ok;
+    entry.tweakFolder = normalized;
+    LCATLog(@"Updated tweakFolder=%@ for %@ (liveSync=%d)", normalized ?: @"None", entry.folderName, syncedLive);
+    return YES;
 }
 
 + (BOOL)setEntry:(LCATAppEntry *)entry jitNeeded:(BOOL)jitNeeded error:(NSError **)error {
     if (!entry.bundleURL) return NO;
+    if (entry.is32Bit && !jitNeeded) {
+        if (error) {
+            *error = [NSError errorWithDomain:@"LCATHostBridge"
+                                         code:1001
+                                     userInfo:@{NSLocalizedDescriptionKey: @"32 位应用必须启用 JIT，无法关闭。"}];
+        }
+        return NO;
+    }
+    BOOL syncedLive = NO;
+    SEL sel = NSSelectorFromString(@"setIsJITNeeded:");
+    for (id infoObj in [self liveAppInfosMatchingEntry:entry]) {
+        if ([infoObj respondsToSelector:sel]) {
+            @try {
+                ((void (*)(id, SEL, BOOL))objc_msgSend)(infoObj, sel, jitNeeded);
+                syncedLive = YES;
+            } @catch (__unused NSException *ex) {}
+        }
+    }
     NSURL *metaURL = [entry.bundleURL URLByAppendingPathComponent:@"LCAppInfo.plist"];
     NSMutableDictionary *meta = [[NSDictionary dictionaryWithContentsOfURL:metaURL] mutableCopy] ?: [NSMutableDictionary dictionary];
-    meta[@"isJITNeeded"] = @(jitNeeded);
-    NSData *data = [NSPropertyListSerialization dataWithPropertyList:meta format:NSPropertyListBinaryFormat_v1_0 options:0 error:error];
-    if (!data) return NO;
-    BOOL ok = [data writeToURL:metaURL options:NSDataWritingAtomic error:error];
-    if (ok) entry.isJITNeeded = jitNeeded;
-    return ok;
+    if (!syncedLive || [meta[@"isJITNeeded"] boolValue] != jitNeeded) {
+        meta[@"isJITNeeded"] = @(jitNeeded);
+        NSData *data = [NSPropertyListSerialization dataWithPropertyList:meta format:NSPropertyListBinaryFormat_v1_0 options:0 error:error];
+        if (!data) return NO;
+        if (![data writeToURL:metaURL options:NSDataWritingAtomic error:error]) return NO;
+    }
+    entry.isJITNeeded = jitNeeded || entry.is32Bit;
+    LCATLog(@"Updated JIT=%d for %@ (liveSync=%d)", jitNeeded, entry.folderName, syncedLive);
+    return YES;
+}
+
++ (BOOL)setEntry:(LCATAppEntry *)entry jitLaunchScriptJs:(nullable NSString *)scriptJs error:(NSError **)error {
+    if (!entry.bundleURL) return NO;
+    NSString *normalized = scriptJs.length > 0 ? scriptJs : nil;
+    BOOL syncedLive = NO;
+    SEL sel = NSSelectorFromString(@"setJitLaunchScriptJs:");
+    for (id infoObj in [self liveAppInfosMatchingEntry:entry]) {
+        if ([infoObj respondsToSelector:sel]) {
+            @try {
+                ((void (*)(id, SEL, id))objc_msgSend)(infoObj, sel, normalized);
+                syncedLive = YES;
+            } @catch (__unused NSException *ex) {}
+        }
+    }
+    NSURL *metaURL = [entry.bundleURL URLByAppendingPathComponent:@"LCAppInfo.plist"];
+    NSMutableDictionary *meta = [[NSDictionary dictionaryWithContentsOfURL:metaURL] mutableCopy] ?: [NSMutableDictionary dictionary];
+    NSString *diskVal = LCATSafeString(meta[@"jitLaunchScriptJs"]);
+    BOOL matchesDisk = (normalized == nil && diskVal.length == 0) || (normalized != nil && [diskVal isEqualToString:normalized]);
+    if (!syncedLive || !matchesDisk) {
+        if (normalized.length > 0) {
+            meta[@"jitLaunchScriptJs"] = normalized;
+        } else {
+            [meta removeObjectForKey:@"jitLaunchScriptJs"];
+        }
+        NSData *data = [NSPropertyListSerialization dataWithPropertyList:meta format:NSPropertyListBinaryFormat_v1_0 options:0 error:error];
+        if (!data) return NO;
+        if (![data writeToURL:metaURL options:NSDataWritingAtomic error:error]) return NO;
+    }
+    entry.jitLaunchScriptJs = normalized;
+    LCATLog(@"Updated jitLaunchScriptJs=%@ for %@ (liveSync=%d)", [self displayLabelForJITScript:normalized], entry.folderName, syncedLive);
+    return YES;
 }
 
 + (NSArray<NSString *> *)availableTweakFolders {

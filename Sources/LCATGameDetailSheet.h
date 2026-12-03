@@ -9,6 +9,8 @@ NS_ASSUME_NONNULL_BEGIN
 // bio, multi-container quick launchers, and one-tap customization/folder/URL utilities.
 @interface LCATGameDetailSheetViewController : UIViewController
 
+@property (nonatomic, copy, nullable) void (^onStateChanged)(void);
+
 - (instancetype)initWithAppEntry:(LCATAppEntry *)entry
                       cachedIcon:(nullable UIImage *)icon
                      onLaunchApp:(void (^)(NSString * _Nullable containerUUID, NSNumber * _Nullable forceJIT))onLaunch

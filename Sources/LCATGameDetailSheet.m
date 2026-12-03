@@ -4,8 +4,9 @@
 #import "LCATBackgroundEngine.h"
 #import "LCATSpringBoardUI.h"
 #import <QuartzCore/QuartzCore.h>
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
-@interface LCATGameDetailSheetViewController ()
+@interface LCATGameDetailSheetViewController () <UIDocumentPickerDelegate>
 @property (nonatomic, strong) LCATAppEntry *entry;
 @property (nonatomic, strong, nullable) UIImage *initialIcon;
 @property (nonatomic, copy) void (^onLaunch)(NSString * _Nullable, NSNumber * _Nullable);
@@ -25,6 +26,10 @@
 @property (nonatomic, strong) UILabel *statsLabel;
 @property (nonatomic, strong) UILabel *bioLabel;
 @property (nonatomic, strong) UIButton *pinButton;
+@property (nonatomic, strong) UISwitch *jitToggleSwitch;
+@property (nonatomic, strong) UILabel *jitToggleSubtitleLabel;
+@property (nonatomic, strong) UIButton *jitScriptBtn;
+@property (nonatomic, strong) UIButton *tweakFolderBtn;
 @end
 
 @implementation LCATGameDetailSheetViewController
@@ -254,6 +259,87 @@
     [ctaRow addArrangedSubview:jitBtn];
     [self.contentStack addArrangedSubview:ctaRow];
 
+    // 4.5. Persistent JIT Switch, JIT Script & Tweak Folder Control Card
+    LCATGlassView *jitCard = [[LCATGlassView alloc] initWithCornerRadius:18.0];
+    [jitCard applyThemeWithTint:preset.cardTintColor borderColor:[s resolvedCardBorderColor] opacity:s.cardOpacity
+                         isDark:preset.isDark glassEnabled:s.liquidGlassEnabled
+              preferNativeGlass:s.preferNativeLiquidGlass glassIntensity:s.glassIntensity];
+
+    UIStackView *jitCardStack = [UIStackView new];
+    jitCardStack.axis = UILayoutConstraintAxisVertical;
+    jitCardStack.spacing = 10.0;
+    jitCardStack.translatesAutoresizingMaskIntoConstraints = NO;
+    [jitCard.contentView addSubview:jitCardStack];
+    [NSLayoutConstraint activateConstraints:@[
+        [jitCardStack.topAnchor constraintEqualToAnchor:jitCard.contentView.topAnchor constant:12],
+        [jitCardStack.bottomAnchor constraintEqualToAnchor:jitCard.contentView.bottomAnchor constant:-12],
+        [jitCardStack.leadingAnchor constraintEqualToAnchor:jitCard.contentView.leadingAnchor constant:14],
+        [jitCardStack.trailingAnchor constraintEqualToAnchor:jitCard.contentView.trailingAnchor constant:-14]
+    ]];
+
+    UIStackView *jitSwitchRow = [UIStackView new];
+    jitSwitchRow.axis = UILayoutConstraintAxisHorizontal;
+    jitSwitchRow.alignment = UIStackViewAlignmentCenter;
+    jitSwitchRow.spacing = 10.0;
+
+    UIImageView *boltIcon = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"bolt.circle.fill"]];
+    boltIcon.tintColor = [UIColor colorWithRed:0.94 green:0.55 blue:0.18 alpha:1.0];
+    boltIcon.contentMode = UIViewContentModeScaleAspectFit;
+    [boltIcon.widthAnchor constraintEqualToConstant:24.0].active = YES;
+    [boltIcon.heightAnchor constraintEqualToConstant:24.0].active = YES;
+
+    UIStackView *jitTextCol = [UIStackView new];
+    jitTextCol.axis = UILayoutConstraintAxisVertical;
+    jitTextCol.spacing = 2.0;
+    UILabel *jitTitleLbl = [UILabel new];
+    jitTitleLbl.text = @"默认启用 JIT 启动";
+    jitTitleLbl.font = [[LCATFontManager shared] fontOfSize:14.5 weight:UIFontWeightSemibold];
+    jitTitleLbl.textColor = textColor;
+    self.jitToggleSubtitleLabel = [UILabel new];
+    self.jitToggleSubtitleLabel.font = [[LCATFontManager shared] fontOfSize:11.5 weight:UIFontWeightRegular];
+    self.jitToggleSubtitleLabel.textColor = subText;
+    [jitTextCol addArrangedSubview:jitTitleLbl];
+    [jitTextCol addArrangedSubview:self.jitToggleSubtitleLabel];
+
+    self.jitToggleSwitch = [UISwitch new];
+    self.jitToggleSwitch.on = self.entry.isJITNeeded;
+    self.jitToggleSwitch.enabled = !self.entry.is32Bit;
+    self.jitToggleSwitch.onTintColor = [UIColor colorWithRed:0.94 green:0.55 blue:0.18 alpha:1.0];
+    [self.jitToggleSwitch addTarget:self action:@selector(jitSwitchChanged:) forControlEvents:UIControlEventValueChanged];
+
+    [jitSwitchRow addArrangedSubview:boltIcon];
+    [jitSwitchRow addArrangedSubview:jitTextCol];
+    [jitSwitchRow addArrangedSubview:self.jitToggleSwitch];
+    [jitCardStack addArrangedSubview:jitSwitchRow];
+
+    UIStackView *jitSubBtnsRow = [UIStackView new];
+    jitSubBtnsRow.axis = UILayoutConstraintAxisHorizontal;
+    jitSubBtnsRow.spacing = 8.0;
+    jitSubBtnsRow.distribution = UIStackViewDistributionFillEqually;
+
+    self.jitScriptBtn = [UIButton buttonWithType:UIButtonTypeSystem];
+    [self.jitScriptBtn setImage:[UIImage systemImageNamed:@"doc.text"] forState:UIControlStateNormal];
+    self.jitScriptBtn.titleLabel.font = [[LCATFontManager shared] fontOfSize:12.0 weight:UIFontWeightMedium];
+    self.jitScriptBtn.titleLabel.lineBreakMode = NSLineBreakByTruncatingTail;
+    [self.jitScriptBtn.heightAnchor constraintEqualToConstant:36.0].active = YES;
+    LCATStyleButton(self.jitScriptBtn, LCATButtonStyleLiquidPill, accent, textColor, preset.isDark);
+    [self.jitScriptBtn addTarget:self action:@selector(pickJITScript) forControlEvents:UIControlEventTouchUpInside];
+
+    self.tweakFolderBtn = [UIButton buttonWithType:UIButtonTypeSystem];
+    [self.tweakFolderBtn setImage:[UIImage systemImageNamed:@"wrench.and.screwdriver"] forState:UIControlStateNormal];
+    self.tweakFolderBtn.titleLabel.font = [[LCATFontManager shared] fontOfSize:12.0 weight:UIFontWeightMedium];
+    self.tweakFolderBtn.titleLabel.lineBreakMode = NSLineBreakByTruncatingTail;
+    [self.tweakFolderBtn.heightAnchor constraintEqualToConstant:36.0].active = YES;
+    LCATStyleButton(self.tweakFolderBtn, LCATButtonStyleLiquidPill, accent, textColor, preset.isDark);
+    [self.tweakFolderBtn addTarget:self action:@selector(pickTweakFolder) forControlEvents:UIControlEventTouchUpInside];
+
+    [jitSubBtnsRow addArrangedSubview:self.jitScriptBtn];
+    [jitSubBtnsRow addArrangedSubview:self.tweakFolderBtn];
+    [jitCardStack addArrangedSubview:jitSubBtnsRow];
+
+    [self.contentStack addArrangedSubview:jitCard];
+    [self refreshRuntimeStatusUI];
+
     // 5. Game Bio
     NSString *bioText = cfg.gameBio.length ? cfg.gameBio : (self.entry.remark.length ? self.entry.remark : [NSString stringWithFormat:@"Bundle ID：%@\n可在下方自定义此游戏的简介、独立封面与主题色。", self.entry.bundleId]);
     LCATGlassView *bioCard = [[LCATGlassView alloc] initWithCornerRadius:16.0];
@@ -375,6 +461,135 @@
     cfg.isPinned = !cfg.isPinned;
     [s saveGameConfig:cfg];
     [self updatePinButtonAppearanceWithPinned:cfg.isPinned accent:[s resolvedPrimaryColor]];
+}
+
+- (void)refreshRuntimeStatusUI {
+    LCATGameCustomConfig *cfg = [[LCATSettingsStore shared] gameConfigForStorageKey:self.entry.storageKey];
+    NSMutableArray *meta = [NSMutableArray array];
+    if (self.entry.version.length) [meta addObject:[@"v" stringByAppendingString:self.entry.version]];
+    if (cfg.categoryTag.length) [meta addObject:cfg.categoryTag];
+    if (self.entry.isJITNeeded) [meta addObject:@"JIT"];
+    [meta addObject:self.entry.isShared ? @"共享应用" : @"私有应用"];
+    self.subLabel.text = [meta componentsJoinedByString:@" · "];
+
+    self.jitToggleSwitch.on = self.entry.isJITNeeded;
+    self.jitToggleSwitch.enabled = !self.entry.is32Bit;
+    if (self.entry.is32Bit) {
+        self.jitToggleSubtitleLabel.text = @"32 位应用必须开启 JIT（实时同步）";
+    } else if (self.entry.isJITNeeded) {
+        self.jitToggleSubtitleLabel.text = [NSString stringWithFormat:@"已开启 · 引擎：%@", [LCATHostBridge currentJITEnablerDisplayName]];
+    } else {
+        self.jitToggleSubtitleLabel.text = @"已关闭 · 轻点主界面直接普通启动";
+    }
+
+    NSString *scriptShort = [LCATHostBridge displayLabelForJITScript:self.entry.jitLaunchScriptJs];
+    [self.jitScriptBtn setTitle:[NSString stringWithFormat:@" 脚本：%@", scriptShort] forState:UIControlStateNormal];
+    self.jitScriptBtn.enabled = !self.entry.is32Bit;
+    self.jitScriptBtn.alpha = self.entry.is32Bit ? 0.5 : 1.0;
+
+    NSString *tfShort = self.entry.tweakFolder.length ? self.entry.tweakFolder : @"None";
+    [self.tweakFolderBtn setTitle:[NSString stringWithFormat:@" 模块：%@", tfShort] forState:UIControlStateNormal];
+}
+
+- (void)jitSwitchChanged:(UISwitch *)sw {
+    BOOL nextJIT = sw.on;
+    NSError *err = nil;
+    if ([LCATHostBridge setEntry:self.entry jitNeeded:nextJIT error:&err]) {
+        LCATHapticSelection();
+        [self refreshRuntimeStatusUI];
+        if (self.onStateChanged) self.onStateChanged();
+        [LCATToastBannerView showInView:self.view
+                             symbolName:nextJIT ? @"bolt.fill" : @"bolt.slash"
+                                message:nextJIT ? @"已开启默认 JIT（立即生效）" : @"已关闭默认 JIT（立即生效）"];
+    } else {
+        sw.on = !nextJIT;
+        UIAlertController *al = [UIAlertController alertControllerWithTitle:@"无法切换 JIT"
+                                                                    message:err.localizedDescription ?: @"写入失败"
+                                                             preferredStyle:UIAlertControllerStyleAlert];
+        [al addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleCancel handler:nil]];
+        [self presentViewController:al animated:YES completion:nil];
+    }
+}
+
+- (void)pickJITScript {
+    LCATHapticSelection();
+    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"选择 JIT 启动脚本"
+                                                                   message:@"内置 StikJIT 会直接生效；外置 StikDebug 更改自定义脚本后若未刷新可重开一次 LiveContainer。"
+                                                            preferredStyle:UIAlertControllerStyleActionSheet];
+    __weak typeof(self) weakSelf = self;
+    void (^applyScript)(NSString * _Nullable, NSString *) = ^(NSString * _Nullable val, NSString *label) {
+        if ([LCATHostBridge setEntry:weakSelf.entry jitLaunchScriptJs:val error:nil]) {
+            [weakSelf refreshRuntimeStatusUI];
+            if (weakSelf.onStateChanged) weakSelf.onStateChanged();
+            [LCATToastBannerView showInView:weakSelf.view symbolName:@"doc.text.fill" message:[NSString stringWithFormat:@"JIT 脚本已设为 %@", label]];
+        }
+    };
+    NSString *cur = self.entry.jitLaunchScriptJs ?: @"";
+    [sheet addAction:[UIAlertAction actionWithTitle:(cur.length == 0 ? @"✓ 默认 (universal.js)" : @"默认 (universal.js)")
+                                              style:UIAlertActionStyleDefault
+                                            handler:^(UIAlertAction *a) { applyScript(nil, @"默认 (universal.js)"); }]];
+    [sheet addAction:[UIAlertAction actionWithTitle:([cur isEqualToString:@"/Frameworks/StikJIT.framework/universal.js"] ? @"✓ universal.js" : @"universal.js")
+                                              style:UIAlertActionStyleDefault
+                                            handler:^(UIAlertAction *a) { applyScript(@"/Frameworks/StikJIT.framework/universal.js", @"universal.js"); }]];
+    [sheet addAction:[UIAlertAction actionWithTitle:([cur isEqualToString:@"/Frameworks/StikJIT.framework/legacy.js"] ? @"✓ legacy.js" : @"legacy.js")
+                                              style:UIAlertActionStyleDefault
+                                            handler:^(UIAlertAction *a) { applyScript(@"/Frameworks/StikJIT.framework/legacy.js", @"legacy.js"); }]];
+    [sheet addAction:[UIAlertAction actionWithTitle:@"从「文件」导入 .js 脚本…"
+                                              style:UIAlertActionStyleDefault
+                                            handler:^(UIAlertAction *a) {
+        UIDocumentPickerViewController *doc = [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[UTTypeJavaScript] asCopy:YES];
+        doc.allowsMultipleSelection = NO;
+        doc.delegate = weakSelf;
+        [weakSelf presentViewController:doc animated:YES completion:nil];
+    }]];
+    [sheet addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    sheet.popoverPresentationController.sourceView = self.jitScriptBtn;
+    sheet.popoverPresentationController.sourceRect = self.jitScriptBtn.bounds;
+    [self presentViewController:sheet animated:YES completion:nil];
+}
+
+- (void)pickTweakFolder {
+    LCATHapticSelection();
+    NSArray<NSString *> *folders = [LCATHostBridge availableTweakFolders];
+    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"选择单游戏模块文件夹"
+                                                                   message:nil
+                                                            preferredStyle:UIAlertControllerStyleActionSheet];
+    __weak typeof(self) weakSelf = self;
+    NSString *noneTitle = (self.entry.tweakFolder.length == 0) ? @"✓ None（不使用单游戏模块）" : @"None（不使用单游戏模块）";
+    [sheet addAction:[UIAlertAction actionWithTitle:noneTitle style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+        if ([LCATHostBridge setEntry:weakSelf.entry tweakFolder:nil error:nil]) {
+            [weakSelf refreshRuntimeStatusUI];
+            if (weakSelf.onStateChanged) weakSelf.onStateChanged();
+            [LCATToastBannerView showInView:weakSelf.view symbolName:@"wrench" message:@"已设为不使用模块文件夹"];
+        }
+    }]];
+    for (NSString *tf in folders) {
+        NSString *t = [tf isEqualToString:self.entry.tweakFolder] ? [@"✓ " stringByAppendingString:tf] : tf;
+        [sheet addAction:[UIAlertAction actionWithTitle:t style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+            if ([LCATHostBridge setEntry:weakSelf.entry tweakFolder:tf error:nil]) {
+                [weakSelf refreshRuntimeStatusUI];
+                if (weakSelf.onStateChanged) weakSelf.onStateChanged();
+                [LCATToastBannerView showInView:weakSelf.view symbolName:@"wrench.and.screwdriver.fill" message:[NSString stringWithFormat:@"模块文件夹已设为「%@」", tf]];
+            }
+        }]];
+    }
+    [sheet addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    sheet.popoverPresentationController.sourceView = self.tweakFolderBtn;
+    sheet.popoverPresentationController.sourceRect = self.tweakFolderBtn.bounds;
+    [self presentViewController:sheet animated:YES completion:nil];
+}
+
+- (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
+    NSURL *url = urls.firstObject;
+    if (!url) return;
+    NSData *data = [NSData dataWithContentsOfURL:url];
+    if (!data.length) return;
+    NSString *b64 = [data base64EncodedStringWithOptions:0];
+    if ([LCATHostBridge setEntry:self.entry jitLaunchScriptJs:b64 error:nil]) {
+        [self refreshRuntimeStatusUI];
+        if (self.onStateChanged) self.onStateChanged();
+        [LCATToastBannerView showInView:self.view symbolName:@"doc.text.fill" message:[NSString stringWithFormat:@"已导入脚本「%@」", url.lastPathComponent]];
+    }
 }
 
 - (void)dismissSelf { [self dismissViewControllerAnimated:YES completion:nil]; }

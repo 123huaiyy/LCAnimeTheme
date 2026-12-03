@@ -64,6 +64,7 @@ xcrun --sdk iphoneos clang \
   Sources/LCATSpringBoardUI.m \
   Sources/LCATGameDetailEditor.m \
   Sources/LCATGameDetailSheet.m \
+  Sources/LCATJITManagerViewController.m \
   Sources/LCATGameControllerNavigator.m \
   Sources/LCATSettingsViewController.m \
   Sources/LCATPageBeautifier.m \

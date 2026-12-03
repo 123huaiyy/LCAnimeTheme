@@ -176,6 +176,9 @@ static void LCAnimeThemeInitialize(void) {
         if (![LCATHostBridge isLiveContainerHostUI]) {
             return;
         }
+        // Install lightweight weak tracker on LCAppInfo -initWithBundlePath: BEFORE LiveContainerSwiftUIMain()
+        // so JIT / TweakFolder / Script toggles update LiveContainer's live in-memory LCAppInfo immediately!
+        [LCATHostBridge installLiveAppInfoTrackerIfAvailable];
         LCATBootTimestamp = CFAbsoluteTimeGetCurrent();
         // Start decoding wallpaper & mascot immediately while LiveContainer is booting!
         LCATPrewarmColdLaunchMedia();
@@ -184,7 +187,7 @@ static void LCAnimeThemeInitialize(void) {
             LCATActiveLaunchers = [NSHashTable weakObjectsHashTable];
             (void)[LCATSettingsStore shared];
 
-            LCATLog(@"Host gate passed: %@ v%@ (%@) on LiveContainer %@; zero method swizzling",
+            LCATLog(@"Host gate passed: %@ v%@ (%@) on LiveContainer %@; live LCAppInfo tracker ready",
                     LCATLoadedDylibName(), LCAT_VERSION, LCAT_BUILD_COMMIT, [LCATHostBridge detectedLiveContainerVersion]);
 
             // Pre-commit CFRunLoopObserver (order 0 < CoreAnimation's 2000000 commit order):
