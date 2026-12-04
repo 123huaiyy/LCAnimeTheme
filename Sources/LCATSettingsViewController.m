@@ -141,6 +141,12 @@ typedef NS_ENUM(NSInteger, LCATColorTarget) {
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.title = @"主题美化";
+    if ([NSUserDefaults.standardUserDefaults boolForKey:@"LCUltimateBuiltInHostManaged"]) {
+        self.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"切回原版"
+                                                                                 style:UIBarButtonItemStylePlain
+                                                                                target:self
+                                                                                action:@selector(switchToVanillaHostUI)];
+    }
     self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemDone target:self action:@selector(dismissSelf)];
     self.view.tintColor = [LCATSettingsStore.shared resolvedPrimaryColor];
 
@@ -164,6 +170,18 @@ typedef NS_ENUM(NSInteger, LCATColorTarget) {
         self.mascotDragOn = NO;
         self.toggleMascotDragBlock(NO);
     }
+    [self dismissViewControllerAnimated:YES completion:nil];
+}
+
+- (void)switchToVanillaHostUI {
+    if (self.mascotDragOn && self.toggleMascotDragBlock) {
+        self.mascotDragOn = NO;
+        self.toggleMascotDragBlock(NO);
+    }
+    NSUserDefaults *ud = NSUserDefaults.standardUserDefaults;
+    [ud setBool:NO forKey:@"LCUltimateBuiltInAnimeThemeEnabled"];
+    [NSNotificationCenter.defaultCenter postNotificationName:LCATSettingsDidChangeNotification object:[LCATSettingsStore shared]];
+    [NSNotificationCenter.defaultCenter postNotificationName:@"LCUltimateBuiltInThemeModeDidChange" object:nil];
     [self dismissViewControllerAnimated:YES completion:nil];
 }
 

@@ -11,6 +11,54 @@
 #import "LCATLauncherViewController.h"
 #import "LCATAudioAndMascot.h"
 #import "LCATPageBeautifier.h"
+#import "LCATThemePackManager.h"
+
+static BOOL LCATIsBuiltInHostManaged(void) {
+    return [NSUserDefaults.standardUserDefaults boolForKey:@"LCUltimateBuiltInHostManaged"];
+}
+
+static BOOL LCATIsBuiltInThemeEnabled(void) {
+    NSUserDefaults *ud = NSUserDefaults.standardUserDefaults;
+    if ([ud objectForKey:@"LCUltimateBuiltInAnimeThemeEnabled"] == nil) return YES;
+    return [ud boolForKey:@"LCUltimateBuiltInAnimeThemeEnabled"];
+}
+
+static void LCATAutoInstallBundledDefaultThemeIfNeeded(void) {
+    NSUserDefaults *ud = NSUserDefaults.standardUserDefaults;
+    if ([ud boolForKey:@"LCATBundledDefaultThemeInstalled"]) return;
+    NSString *packPath = [[NSBundle mainBundle] pathForResource:@"KanameRana_Default" ofType:@"lctheme"];
+    if (packPath.length == 0) return;
+    LCATSettingsStore *store = [LCATSettingsStore shared];
+    if (store.portraitBackgroundPath.length > 0 || store.landscapeBackgroundPath.length > 0) {
+        [ud setBool:YES forKey:@"LCATBundledDefaultThemeInstalled"];
+        return;
+    }
+    NSURL *packURL = [NSURL fileURLWithPath:packPath];
+    NSError *err = nil;
+    LCATThemePackInspection *inspection = [LCATThemePackManager inspectThemePackAtURL:packURL error:&err];
+    if (inspection && [LCATThemePackManager applyInspectedThemePack:inspection error:&err]) {
+        [ud setBool:YES forKey:@"LCATBundledDefaultThemeInstalled"];
+        LCATLog(@"Auto-installed bundled default theme pack: %@", inspection.packName);
+    }
+}
+
+static LCATLauncherViewController *LCATFindExistingLauncher(UIViewController *vc) {
+    if (!vc || !vc.isViewLoaded || !vc.view.window || vc.view.hidden) return nil;
+    if ([vc isKindOfClass:LCATLauncherViewController.class]) {
+        return (LCATLauncherViewController *)vc;
+    }
+    if ([vc isKindOfClass:UITabBarController.class]) {
+        return LCATFindExistingLauncher(((UITabBarController *)vc).selectedViewController);
+    }
+    if ([vc isKindOfClass:UINavigationController.class]) {
+        return LCATFindExistingLauncher(((UINavigationController *)vc).topViewController);
+    }
+    for (UIViewController *child in vc.childViewControllers) {
+        LCATLauncherViewController *found = LCATFindExistingLauncher(child);
+        if (found) return found;
+    }
+    return nil;
+}
 
 static const void *kLCATOverlayAssocKey = &kLCATOverlayAssocKey;
 static NSHashTable<LCATLauncherViewController *> *LCATActiveLaunchers = nil;
@@ -73,6 +121,19 @@ static void LCATDiscoveryTick(void) {
             UIViewController *host = LCATFindMyAppsHostController(window.rootViewController);
             // Beautify secondary pages (Sources, Tweaks, Settings & pushed detail views)
             [[LCATPageBeautifier shared] refreshWindow:window skippingViewController:host];
+
+            if (LCATIsBuiltInHostManaged()) {
+                // LiveContainer Ultimate-ThemeMod natively embeds LCATLauncherViewController on Frame 0
+                // inside LCAppListView (zero vanilla flash). Never mount a duplicate overlay.
+                LCATLauncherViewController *nativeLauncher = LCATFindExistingLauncher(window.rootViewController);
+                if (nativeLauncher && LCATIsBuiltInThemeEnabled()) {
+                    [LCATActiveLaunchers addObject:nativeLauncher];
+                    [visibleLaunchers addObject:nativeLauncher];
+                }
+                LCATStopPreCommitObserverIfNeeded();
+                continue;
+            }
+
             if (!host) continue;
 
             LCATLauncherViewController *launcher = objc_getAssociatedObject(host, kLCATOverlayAssocKey);
@@ -180,6 +241,8 @@ static void LCAnimeThemeInitialize(void) {
         // so JIT / TweakFolder / Script toggles update LiveContainer's live in-memory LCAppInfo immediately!
         [LCATHostBridge installLiveAppInfoTrackerIfAvailable];
         LCATBootTimestamp = CFAbsoluteTimeGetCurrent();
+        // Auto-install bundled default theme pack on first boot (if present in built-in edition)
+        LCATAutoInstallBundledDefaultThemeIfNeeded();
         // Start decoding wallpaper & mascot immediately while LiveContainer is booting!
         LCATPrewarmColdLaunchMedia();
 
@@ -264,6 +327,10 @@ static void LCAnimeThemeInitialize(void) {
             }];
             [nc addObserverForName:NSProcessInfoPowerStateDidChangeNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
                 [NSNotificationCenter.defaultCenter postNotificationName:LCATSettingsDidChangeNotification object:[LCATSettingsStore shared]];
+            }];
+            [nc addObserverForName:@"LCUltimateBuiltInThemeModeDidChange" object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
+                [[LCATPageBeautifier shared] reloadAllActiveBackdrops];
+                LCATDiscoveryTick();
             }];
         });
     }

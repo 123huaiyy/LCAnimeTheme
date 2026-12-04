@@ -189,6 +189,12 @@ static const NSInteger kLCATSecondaryBackdropTag = 0x4C434154;
 }
 
 - (BOOL)shouldBeautifyNow {
+    NSUserDefaults *ud = NSUserDefaults.standardUserDefaults;
+    if ([ud boolForKey:@"LCUltimateBuiltInHostManaged"] &&
+        [ud objectForKey:@"LCUltimateBuiltInAnimeThemeEnabled"] != nil &&
+        ![ud boolForKey:@"LCUltimateBuiltInAnimeThemeEnabled"]) {
+        return NO;
+    }
     LCATSettingsStore *s = [LCATSettingsStore shared];
     return !self.suspended && s.beautifyOtherPages && s.layoutMode != LCATLayoutModeNativeList;
 }
