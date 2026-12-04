@@ -235,12 +235,12 @@ typedef NS_ENUM(NSInteger, LCATJITFilterScope) {
     UIImage *icon = nil;
     NSString *customPath = [cfg fullPathForRelativeFile:cfg.customIconFile];
     if (customPath.length) icon = [UIImage imageWithContentsOfFile:customPath];
-    if (!icon) icon = [LCATHostBridge fastBundleIconForEntry:entry];
+    BOOL darkMode = [LCATHostBridge isDarkModeIconEnabled];
+    if (!icon) icon = [LCATHostBridge cachedNativeIconForEntry:entry darkMode:darkMode] ?: [LCATHostBridge fastBundleIconForEntry:entry darkMode:darkMode];
     cell.imageView.image = [self roundedIconFromImage:icon];
 
-    if (!customPath.length) {
+    if (!customPath.length && ![LCATHostBridge cachedNativeIconForEntry:entry darkMode:darkMode]) {
         NSString *expectedKey = entry.storageKey;
-        BOOL darkMode = [LCATSettingsStore.shared activePreset].isDark;
         __weak typeof(self) weakSelf = self;
         [LCATHostBridge loadNativeIconForEntry:entry darkMode:darkMode completion:^(UIImage * _Nullable nativeImg) {
             if (!weakSelf || !nativeImg) return;

@@ -54,7 +54,10 @@ NS_ASSUME_NONNULL_BEGIN
                                                      statsOut:(LCATScanStats * _Nullable * _Nullable)statsOut;
 
 // Fast & async icon provider (reuses LiveContainer's UIImage +generateIconForBundleURL:style:hasBorder:)
++ (BOOL)isDarkModeIconEnabled;
++ (nullable UIImage *)cachedNativeIconForEntry:(LCATAppEntry *)entry darkMode:(BOOL)darkMode;
 + (nullable UIImage *)fastBundleIconForEntry:(LCATAppEntry *)entry;
++ (nullable UIImage *)fastBundleIconForEntry:(LCATAppEntry *)entry darkMode:(BOOL)darkMode;
 + (void)loadNativeIconForEntry:(LCATAppEntry *)entry
                       darkMode:(BOOL)darkMode
                     completion:(void (^)(UIImage * _Nullable image))completion;

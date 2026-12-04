@@ -123,6 +123,7 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
 @property (nonatomic) BOOL hiddenUnlocked;
 @property (nonatomic) BOOL jiggleEditMode;
 @property (nonatomic) BOOL hadNativeTopSearch;
+@property (nonatomic) BOOL lastDarkModeIconEnabled;
 @property (nonatomic) CGFloat lastNativeSearchMaxY;
 @property (nonatomic) CGFloat lastTopInset;
 @property (nonatomic) UIEdgeInsets lastSafeInsets;
@@ -144,6 +145,7 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
     self.filtered = @[];
     self.focusedIndex = 0;
     self.lastEffectiveLayout = -1;
+    self.lastDarkModeIconEnabled = [LCATHostBridge isDarkModeIconEnabled];
     self.customAssetCache = [NSCache new];
     self.customAssetCache.countLimit = 80;
     self.customAssetCache.totalCostLimit = 28 * 1024 * 1024;
@@ -450,6 +452,12 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
         hasNativeSearch != self.hadNativeTopSearch ||
         fabs(nsMaxY - self.lastNativeSearchMaxY) > 0.5) {
         [self.view setNeedsLayout];
+    }
+    // Sync LiveContainer "Dark Mode Icon" toggle immediately when returning from Settings
+    BOOL curDarkIcon = [LCATHostBridge isDarkModeIconEnabled];
+    if (curDarkIcon != self.lastDarkModeIconEnabled) {
+        self.lastDarkModeIconEnabled = curDarkIcon;
+        [self.collectionView reloadData];
     }
     // Sync native search text clearing (e.g. when tapping X / Cancel on iOS 26/27 search bar)
     if (self.searchGlassWrap.hidden && self.view.window) {
@@ -981,17 +989,20 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
         if (!icon) [self loadCustomImageAtPath:customIconPath maxPx:320.0 forStorageKey:entry.storageKey isCover:NO];
     }
     if (!icon) {
-        icon = [LCATHostBridge fastBundleIconForEntry:entry];
-        BOOL darkIcon = [s activePreset].isDark;
-        NSString *expectedKey = entry.storageKey;
-        [LCATHostBridge loadNativeIconForEntry:entry darkMode:darkIcon completion:^(UIImage * _Nullable nativeImg) {
-            if (!nativeImg) return;
-            for (UICollectionViewCell *vis in self.collectionView.visibleCells) {
-                if ([vis isKindOfClass:LCATBaseAppCell.class] && [((LCATBaseAppCell *)vis).representedKey isEqualToString:expectedKey]) {
-                    if (!customIconPath) [(LCATBaseAppCell *)vis updateIconImage:nativeImg];
+        BOOL darkIcon = [LCATHostBridge isDarkModeIconEnabled];
+        icon = [LCATHostBridge cachedNativeIconForEntry:entry darkMode:darkIcon];
+        if (!icon) {
+            icon = [LCATHostBridge fastBundleIconForEntry:entry darkMode:darkIcon];
+            NSString *expectedKey = entry.storageKey;
+            [LCATHostBridge loadNativeIconForEntry:entry darkMode:darkIcon completion:^(UIImage * _Nullable nativeImg) {
+                if (!nativeImg) return;
+                for (UICollectionViewCell *vis in self.collectionView.visibleCells) {
+                    if ([vis isKindOfClass:LCATBaseAppCell.class] && [((LCATBaseAppCell *)vis).representedKey isEqualToString:expectedKey]) {
+                        if (!customIconPath) [(LCATBaseAppCell *)vis updateIconImage:nativeImg];
+                    }
                 }
-            }
-        }];
+            }];
+        }
     }
 
     // Resolve cover if layout uses covers
@@ -1185,7 +1196,9 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
         UIImage *cImg = [self.customAssetCache objectForKey:custom] ?: [UIImage imageWithContentsOfFile:custom];
         if (cImg) return cImg;
     }
-    return [LCATHostBridge fastBundleIconForEntry:entry];
+    BOOL darkIcon = [LCATHostBridge isDarkModeIconEnabled];
+    return [LCATHostBridge cachedNativeIconForEntry:entry darkMode:darkIcon]
+        ?: [LCATHostBridge fastBundleIconForEntry:entry darkMode:darkIcon];
 }
 
 #pragma mark - Selection & Game Launch (Zero Artificial Delay!)

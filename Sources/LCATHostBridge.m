@@ -202,9 +202,11 @@ static NSString *LCATSafeString(id val) {
 }
 
 + (nullable NSUserDefaults *)appGroupDefaults {
+    id direct = LCATSendId(NSClassFromString(@"LCUtils"), @"appGroupUserDefault");
+    if ([direct isKindOfClass:NSUserDefaults.class]) return (NSUserDefaults *)direct;
     NSString *groupID = LCATSafeString(LCATSendId(NSClassFromString(@"LCSharedUtils"), @"appGroupID"));
-    if (groupID.length == 0) return nil;
-    return [[NSUserDefaults alloc] initWithSuiteName:groupID];
+    if (groupID.length == 0) return NSUserDefaults.standardUserDefaults;
+    return [[NSUserDefaults alloc] initWithSuiteName:groupID] ?: NSUserDefaults.standardUserDefaults;
 }
 
 + (NSString *)localizedMyAppsTitle {
@@ -359,13 +361,38 @@ static NSString *LCATSafeString(id val) {
     return entries;
 }
 
++ (BOOL)isDarkModeIconEnabled {
+    NSUserDefaults *group = [self appGroupDefaults];
+    if (group && [group objectForKey:@"darkModeIcon"] != nil) {
+        return [group boolForKey:@"darkModeIcon"];
+    }
+    return [NSUserDefaults.standardUserDefaults boolForKey:@"darkModeIcon"];
+}
+
++ (nullable UIImage *)cachedNativeIconForEntry:(LCATAppEntry *)entry darkMode:(BOOL)darkMode {
+    if (!entry.bundleURL.path.length) return nil;
+    NSString *cacheKey = [NSString stringWithFormat:@"%@:%d", entry.bundleURL.path, darkMode ? 1 : 0];
+    return [LCATNativeIconCache objectForKey:cacheKey];
+}
+
 + (nullable UIImage *)fastBundleIconForEntry:(LCATAppEntry *)entry {
+    return [self fastBundleIconForEntry:entry darkMode:[self isDarkModeIconEnabled]];
+}
+
++ (nullable UIImage *)fastBundleIconForEntry:(LCATAppEntry *)entry darkMode:(BOOL)darkMode {
     if (!entry.bundleURL) return nil;
-    NSArray<NSString *> *candidates = @[
-        @"LCAppIconLight.png", @"LCAppIconDark.png",
-        @"AppIcon60x60@3x.png", @"AppIcon60x60@2x.png",
-        @"AppIcon76x76@2x~ipad.png", @"Icon-60@3x.png", @"Icon-60@2x.png"
-    ];
+    NSArray<NSString *> *candidates = darkMode
+        ? @[
+            @"LCAppIconDark.png", @"LCAppIconLight.png",
+            @"AppIcon60x60@3x.png", @"AppIcon60x60@2x.png",
+            @"AppIcon76x76@2x~ipad.png", @"Icon-60@3x.png", @"Icon-60@2x.png"
+          ]
+        : @[
+            @"LCAppIconLight.png",
+            @"AppIcon60x60@3x.png", @"AppIcon60x60@2x.png",
+            @"AppIcon76x76@2x~ipad.png", @"Icon-60@3x.png", @"Icon-60@2x.png",
+            @"LCAppIconDark.png"
+          ];
     for (NSString *name in candidates) {
         NSString *p = [entry.bundleURL URLByAppendingPathComponent:name].path;
         UIImage *img = [UIImage imageWithContentsOfFile:p];
@@ -415,7 +442,7 @@ static NSString *LCATSafeString(id val) {
                 }
             }
         }
-        if (!img) img = [self fastBundleIconForEntry:entry];
+        if (!img) img = [self fastBundleIconForEntry:entry darkMode:darkMode];
         if (img) {
             NSUInteger cost = (NSUInteger)(img.size.width * img.size.height * img.scale * img.scale * 4.0);
             [LCATNativeIconCache setObject:img forKey:cacheKey cost:cost];
