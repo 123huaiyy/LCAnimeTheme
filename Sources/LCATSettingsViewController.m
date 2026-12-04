@@ -30,6 +30,7 @@ typedef NS_ENUM(NSInteger, LCATColorTarget) {
 #pragma mark - Live Interactive Mini-Preview Header
 
 @interface LCATLivePreviewHeader : UIView
+@property (nonatomic, strong) UIView *canvasView;
 @property (nonatomic, strong) CAGradientLayer *bgGrad;
 @property (nonatomic, strong) LCATGlassView *mockCard;
 @property (nonatomic, strong) UIImageView *ranaIcon;
@@ -44,40 +45,37 @@ typedef NS_ENUM(NSInteger, LCATColorTarget) {
 - (instancetype)initWithFrame:(CGRect)frame {
     if ((self = [super initWithFrame:frame])) {
         self.backgroundColor = UIColor.clearColor;
-        UIView *canvas = [[UIView alloc] initWithFrame:CGRectInset(frame, 16, 10)];
-        canvas.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-        canvas.layer.cornerRadius = 22.0;
-        canvas.layer.cornerCurve = kCACornerCurveContinuous;
-        canvas.clipsToBounds = YES;
-        [self addSubview:canvas];
+
+        _canvasView = [UIView new];
+        _canvasView.layer.cornerRadius = 22.0;
+        _canvasView.layer.cornerCurve = kCACornerCurveContinuous;
+        _canvasView.clipsToBounds = YES;
+        [self addSubview:_canvasView];
 
         _bgGrad = [CAGradientLayer layer];
-        _bgGrad.frame = canvas.bounds;
         _bgGrad.startPoint = CGPointMake(0.1, 0.0);
         _bgGrad.endPoint = CGPointMake(0.9, 1.0);
-        [canvas.layer addSublayer:_bgGrad];
+        [_canvasView.layer addSublayer:_bgGrad];
 
         _mockCard = [[LCATGlassView alloc] initWithCornerRadius:16.0];
-        _mockCard.frame = CGRectMake(14, 16, canvas.bounds.size.width - 28, canvas.bounds.size.height - 32);
-        _mockCard.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-        [canvas addSubview:_mockCard];
+        [_canvasView addSubview:_mockCard];
 
         _ranaIcon = [[UIImageView alloc] initWithImage:LCATRanaPawIcon()];
         _ranaIcon.contentMode = UIViewContentModeScaleAspectFit;
-        _ranaIcon.frame = CGRectMake(14, 14, 48, 48);
         [_mockCard.contentView addSubview:_ranaIcon];
 
-        _titleLabel = [[UILabel alloc] initWithFrame:CGRectMake(72, 16, 200, 22)];
+        _titleLabel = [UILabel new];
+        _titleLabel.lineBreakMode = NSLineBreakByTruncatingTail;
         [_mockCard.contentView addSubview:_titleLabel];
 
-        _subLabel = [[UILabel alloc] initWithFrame:CGRectMake(72, 39, 220, 18)];
+        _subLabel = [UILabel new];
+        _subLabel.lineBreakMode = NSLineBreakByTruncatingTail;
         [_mockCard.contentView addSubview:_subLabel];
 
-        _badgeLabel = [[UILabel alloc] initWithFrame:CGRectMake(canvas.bounds.size.width - 102, 24, 62, 20)];
-        _badgeLabel.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin;
+        _badgeLabel = [UILabel new];
         _badgeLabel.textAlignment = NSTextAlignmentCenter;
-        _badgeLabel.font = [UIFont systemFontOfSize:10 weight:UIFontWeightBold];
-        _badgeLabel.layer.cornerRadius = 10;
+        _badgeLabel.font = [UIFont systemFontOfSize:10.5 weight:UIFontWeightBold];
+        _badgeLabel.layer.cornerRadius = 10.0;
         _badgeLabel.clipsToBounds = YES;
         [_mockCard.contentView addSubview:_badgeLabel];
 
@@ -88,9 +86,40 @@ typedef NS_ENUM(NSInteger, LCATColorTarget) {
 
 - (void)layoutSubviews {
     [super layoutSubviews];
-    if (self.subviews.firstObject) {
-        self.bgGrad.frame = self.subviews.firstObject.bounds;
-    }
+    CGFloat w = self.bounds.size.width;
+    CGFloat h = self.bounds.size.height;
+    if (w < 40.0 || h < 40.0) return;
+
+    CGFloat padX = 16.0;
+    CGFloat padY = 8.0;
+    CGRect canvasFrame = CGRectMake(padX, padY, MAX(0.0, w - padX * 2.0), MAX(0.0, h - padY * 2.0));
+    self.canvasView.frame = canvasFrame;
+
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    self.bgGrad.frame = self.canvasView.bounds;
+    [CATransaction commit];
+
+    CGFloat cw = self.canvasView.bounds.size.width;
+    CGFloat ch = self.canvasView.bounds.size.height;
+    CGFloat cardPadX = 12.0;
+    CGFloat cardPadY = 12.0;
+    self.mockCard.frame = CGRectMake(cardPadX, cardPadY, MAX(0.0, cw - cardPadX * 2.0), MAX(0.0, ch - cardPadY * 2.0));
+
+    CGFloat mw = self.mockCard.bounds.size.width;
+    CGFloat mh = self.mockCard.bounds.size.height;
+    CGFloat iconSz = MIN(46.0, MAX(32.0, mh - 24.0));
+    self.ranaIcon.frame = CGRectMake(12.0, floor((mh - iconSz) * 0.5), iconSz, iconSz);
+
+    CGFloat badgeW = 68.0;
+    CGFloat badgeH = 22.0;
+    self.badgeLabel.frame = CGRectMake(MAX(12.0, mw - badgeW - 12.0), floor((mh - badgeH) * 0.5), badgeW, badgeH);
+
+    CGFloat textX = CGRectGetMaxX(self.ranaIcon.frame) + 12.0;
+    CGFloat textW = MAX(40.0, CGRectGetMinX(self.badgeLabel.frame) - textX - 8.0);
+    CGFloat titleY = floor(mh * 0.5) - 21.0;
+    self.titleLabel.frame = CGRectMake(textX, MAX(8.0, titleY), textW, 22.0);
+    self.subLabel.frame = CGRectMake(textX, CGRectGetMaxY(self.titleLabel.frame) + 3.0, textW, 18.0);
 }
 
 - (void)refreshPreview {
@@ -150,10 +179,22 @@ typedef NS_ENUM(NSInteger, LCATColorTarget) {
     self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemDone target:self action:@selector(dismissSelf)];
     self.view.tintColor = [LCATSettingsStore.shared resolvedPrimaryColor];
 
-    self.previewHeader = [[LCATLivePreviewHeader alloc] initWithFrame:CGRectMake(0, 0, self.view.bounds.size.width, 122)];
+    self.previewHeader = [[LCATLivePreviewHeader alloc] initWithFrame:CGRectMake(0, 0, MAX(320.0, self.view.bounds.size.width), 114.0)];
+    self.previewHeader.autoresizingMask = UIViewAutoresizingFlexibleWidth;
     self.tableView.tableHeaderView = self.previewHeader;
 
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(onSettingsChanged) name:LCATSettingsDidChangeNotification object:nil];
+}
+
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    CGFloat w = self.tableView.bounds.size.width;
+    if (w > 40.0 && self.previewHeader && fabs(self.previewHeader.frame.size.width - w) > 0.5) {
+        self.previewHeader.frame = CGRectMake(0, 0, w, 114.0);
+        [self.previewHeader setNeedsLayout];
+        [self.previewHeader layoutIfNeeded];
+        self.tableView.tableHeaderView = self.previewHeader;
+    }
 }
 
 - (void)dealloc {
@@ -178,11 +219,12 @@ typedef NS_ENUM(NSInteger, LCATColorTarget) {
         self.mascotDragOn = NO;
         self.toggleMascotDragBlock(NO);
     }
-    NSUserDefaults *ud = NSUserDefaults.standardUserDefaults;
-    [ud setBool:NO forKey:@"LCUltimateBuiltInAnimeThemeEnabled"];
-    [NSNotificationCenter.defaultCenter postNotificationName:LCATSettingsDidChangeNotification object:[LCATSettingsStore shared]];
-    [NSNotificationCenter.defaultCenter postNotificationName:@"LCUltimateBuiltInThemeModeDidChange" object:nil];
-    [self dismissViewControllerAnimated:YES completion:nil];
+    [self dismissViewControllerAnimated:YES completion:^{
+        NSUserDefaults *ud = NSUserDefaults.standardUserDefaults;
+        [ud setBool:NO forKey:@"LCUltimateBuiltInAnimeThemeEnabled"];
+        [NSNotificationCenter.defaultCenter postNotificationName:LCATSettingsDidChangeNotification object:[LCATSettingsStore shared]];
+        [NSNotificationCenter.defaultCenter postNotificationName:@"LCUltimateBuiltInThemeModeDidChange" object:nil];
+    }];
 }
 
 #pragma mark - Table Structure
@@ -332,7 +374,8 @@ typedef NS_ENUM(NSInteger, LCATColorTarget) {
         return c;
     }
     if (sec == 2) {
-        if (row == 0) return [self valueCellTitle:@"应用展示布局模式（6 种）" detail:[LCATSettingsStore nameForLayoutMode:s.layoutMode] colorDot:nil];
+        BOOL hostManaged = [NSUserDefaults.standardUserDefaults boolForKey:@"LCUltimateBuiltInHostManaged"];
+        if (row == 0) return [self valueCellTitle:(hostManaged ? @"应用展示布局模式（5 种）" : @"应用展示布局模式（6 种）") detail:[LCATSettingsStore nameForLayoutMode:s.layoutMode] colorDot:nil];
         if (row == 1) return [self sliderCellTitle:@"每行应用数量（网格/极简）" valueString:[NSString stringWithFormat:@"%ld 列", (long)s.columnsPerRow] value:(float)s.columnsPerRow min:2 max:6 tag:210];
         if (row == 2) return [self sliderCellTitle:@"应用图标大小" valueString:[NSString stringWithFormat:@"%d pt", (int)lround(s.iconSize)] value:(float)s.iconSize min:40 max:96 tag:211];
         if (row == 3) return [self sliderCellTitle:@"应用卡片间距" valueString:[NSString stringWithFormat:@"%d pt", (int)lround(s.itemSpacing)] value:(float)s.itemSpacing min:4 max:28 tag:212];
@@ -558,10 +601,12 @@ typedef NS_ENUM(NSInteger, LCATColorTarget) {
         }
     } else if (sec == 2) {
         if (row == 0) {
+            BOOL hostManaged = [NSUserDefaults.standardUserDefaults boolForKey:@"LCUltimateBuiltInHostManaged"];
+            NSInteger startIdx = hostManaged ? 1 : 0;
             NSMutableArray *names = [NSMutableArray array];
-            for (NSInteger i = 0; i <= 5; i++) [names addObject:[LCATSettingsStore nameForLayoutMode:(LCATLayoutMode)i]];
+            for (NSInteger i = startIdx; i <= 5; i++) [names addObject:[LCATSettingsStore nameForLayoutMode:(LCATLayoutMode)i]];
             [self showOptionsTitle:@"选择应用展示布局" items:names handler:^(NSInteger idx) {
-                s.layoutMode = (LCATLayoutMode)idx;
+                s.layoutMode = (LCATLayoutMode)(idx + startIdx);
                 [s saveAndNotify];
                 [self.tableView reloadData];
             }];

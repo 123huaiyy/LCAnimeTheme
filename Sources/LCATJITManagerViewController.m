@@ -44,7 +44,7 @@ typedef NS_ENUM(NSInteger, LCATJITFilterScope) {
     self.navigationItem.hidesSearchBarWhenScrolling = NO;
     self.definesPresentationContext = YES;
 
-    UIView *headerWrap = [[UIView alloc] initWithFrame:CGRectMake(0, 0, self.view.bounds.size.width, 48.0)];
+    UIView *headerWrap = [[UIView alloc] initWithFrame:CGRectMake(0, 0, MAX(320.0, self.view.bounds.size.width), 48.0)];
     self.filterControl = [[UISegmentedControl alloc] initWithItems:@[@"全部应用", @"已开 JIT", @"未开 JIT"]];
     self.filterControl.selectedSegmentIndex = 0;
     self.filterControl.translatesAutoresizingMaskIntoConstraints = NO;

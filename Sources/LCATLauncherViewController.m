@@ -27,6 +27,10 @@
 }
 @end
 
+static BOOL LCATIsBuiltInHostManagedMode(void) {
+    return [NSUserDefaults.standardUserDefaults boolForKey:@"LCUltimateBuiltInHostManaged"];
+}
+
 static BOOL LCATIsNativeSearchField(UIView *view) {
     if ([view isKindOfClass:UISearchBar.class]) return YES;
     NSString *name = NSStringFromClass(view.class);
@@ -246,7 +250,9 @@ static void LCATCollectNativeSearchFields(UIView *view, UIView *skip, NSMutableA
     self.emptyLabel = [UILabel new];
     self.emptyLabel.numberOfLines = 0;
     self.emptyLabel.textAlignment = NSTextAlignmentCenter;
-    self.emptyLabel.text = @"暂无可显示的应用\n可点击左上角「原版」安装 IPA 或管理隐藏应用";
+    self.emptyLabel.text = LCATIsBuiltInHostManagedMode()
+        ? @"暂无可显示的应用\n可点击左上角「+」安装 IPA，或在「设置」中切回原版界面"
+        : @"暂无可显示的应用\n可点击左上角「原版」安装 IPA 或管理隐藏应用";
     self.collectionView.backgroundView = self.emptyLabel;
     [self.launcherPanel addSubview:self.collectionView];
 
@@ -349,7 +355,12 @@ static void LCATCollectNativeSearchFields(UIView *view, UIView *skip, NSMutableA
 
 - (LCATLayoutMode)effectiveLayoutMode {
     LCATSettingsStore *s = [LCATSettingsStore shared];
-    if (s.layoutMode == LCATLayoutModeNativeList) return LCATLayoutModeNativeList;
+    if (s.layoutMode == LCATLayoutModeNativeList) {
+        if (LCATIsBuiltInHostManagedMode()) {
+            return LCATLayoutModeDesktopGrid;
+        }
+        return LCATLayoutModeNativeList;
+    }
     BOOL isLandscape = self.view.bounds.size.width > self.view.bounds.size.height + 40.0;
     if (isLandscape && s.autoLandscapeConsoleMode) {
         return LCATLayoutModeHorizontalCover;
@@ -512,21 +523,29 @@ static void LCATCollectNativeSearchFields(UIView *view, UIView *skip, NSMutableA
     CGFloat h = self.headerGlassBar.bounds.size.height;
     BOOL compact = (w < 345.0);
     BOOL showJITTitle = (w >= 364.0);
+    BOOL hideNative = LCATIsBuiltInHostManagedMode();
     CGFloat pad = compact ? 4.0 : 5.0;
     CGFloat gap = compact ? 3.0 : 4.0;
     CGFloat btnH = h - 8.0;
     CGFloat y = 4.0;
 
-    CGFloat nativeW = compact ? 56.0 : 62.0;
-    CGFloat layoutW = compact ? 56.0 : 62.0;
+    CGFloat nativeW = hideNative ? 0.0 : (compact ? 56.0 : 62.0);
+    CGFloat layoutW = compact ? 58.0 : 64.0;
     CGFloat iconBtnW = compact ? 28.0 : 30.0;
-    CGFloat jitW = showJITTitle ? 52.0 : iconBtnW;
+    CGFloat jitW = showJITTitle ? 54.0 : iconBtnW;
     CGFloat settingsW = compact ? 84.0 : 94.0;
 
     [self.jitButton setTitle:showJITTitle ? @" JIT" : @"" forState:UIControlStateNormal];
 
-    self.nativeButton.frame = CGRectMake(pad, y, nativeW, btnH);
-    self.layoutButton.frame = CGRectMake(CGRectGetMaxX(self.nativeButton.frame) + gap, y, layoutW, btnH);
+    self.nativeButton.hidden = hideNative;
+    CGFloat leftX = pad;
+    if (!hideNative) {
+        self.nativeButton.frame = CGRectMake(leftX, y, nativeW, btnH);
+        leftX = CGRectGetMaxX(self.nativeButton.frame) + gap;
+    } else {
+        self.nativeButton.frame = CGRectZero;
+    }
+    self.layoutButton.frame = CGRectMake(leftX, y, layoutW, btnH);
     self.sortButton.frame = CGRectMake(CGRectGetMaxX(self.layoutButton.frame) + gap, y, iconBtnW, btnH);
     self.settingsButton.frame = CGRectMake(MAX(pad, w - settingsW - pad), y, settingsW, btnH);
     self.doneEditingButton.frame = CGRectMake(MAX(pad, w - 66.0 - pad), y, 66.0, btnH);
@@ -591,7 +610,11 @@ static void LCATCollectNativeSearchFields(UIView *view, UIView *skip, NSMutableA
     UIColor *textColor = [s resolvedTextColor];
     UIColor *border = [s resolvedCardBorderColor];
 
-    BOOL native = (s.layoutMode == LCATLayoutModeNativeList);
+    BOOL hostManaged = LCATIsBuiltInHostManagedMode();
+    if (hostManaged && s.layoutMode == LCATLayoutModeNativeList) {
+        s.layoutMode = LCATLayoutModeDesktopGrid;
+    }
+    BOOL native = (!hostManaged && s.layoutMode == LCATLayoutModeNativeList);
     self.launcherPanel.hidden = native;
     self.returnPillGlass.hidden = !native;
 
@@ -680,7 +703,7 @@ static void LCATCollectNativeSearchFields(UIView *view, UIView *skip, NSMutableA
 
 - (void)applyGlobalNavigationAndTabBarAppearanceIfEnabled {
     LCATSettingsStore *s = [LCATSettingsStore shared];
-    BOOL active = s.applyGlobalBarTheming && s.layoutMode != LCATLayoutModeNativeList;
+    BOOL active = s.applyGlobalBarTheming && (LCATIsBuiltInHostManagedMode() || s.layoutMode != LCATLayoutModeNativeList);
     UITabBarController *tbc = self.tabBarController;
     UINavigationController *nav = self.navigationController;
     LCATThemePreset *preset = [s activePreset];
@@ -722,6 +745,30 @@ static void LCATCollectNativeSearchFields(UIView *view, UIView *skip, NSMutableA
             nav.navigationBar.standardAppearance = def;
             nav.navigationBar.scrollEdgeAppearance = nil;
             nav.navigationBar.tintColor = nil;
+        }
+    }
+}
+
+- (void)restoreHostBarsIfNeeded {
+    UITabBarController *tbc = self.tabBarController;
+    UINavigationController *nav = self.navigationController;
+    if (tbc && tbc.tabBar) {
+        tbc.tabBar.tintColor = nil;
+        if (!LCATIsNativeLiquidGlassAvailable()) {
+            UITabBarAppearance *def = [UITabBarAppearance new];
+            [def configureWithDefaultBackground];
+            tbc.tabBar.standardAppearance = def;
+            tbc.tabBar.scrollEdgeAppearance = nil;
+        }
+    }
+    if (nav && nav.navigationBar) {
+        UINavigationBarAppearance *def = [UINavigationBarAppearance new];
+        [def configureWithDefaultBackground];
+        nav.navigationBar.standardAppearance = def;
+        nav.navigationBar.scrollEdgeAppearance = nil;
+        nav.navigationBar.tintColor = nil;
+        if (nav.overrideUserInterfaceStyle != UIUserInterfaceStyleUnspecified) {
+            nav.overrideUserInterfaceStyle = UIUserInterfaceStyleUnspecified;
         }
     }
 }
@@ -1125,6 +1172,14 @@ static void LCATCollectNativeSearchFields(UIView *view, UIView *skip, NSMutableA
 - (void)switchToNativeMode {
     LCATHapticImpact(UIImpactFeedbackStyleLight, 0.6);
     [self.view endEditing:YES];
+    if (LCATIsBuiltInHostManagedMode()) {
+        [self suspendForBackgroundOrMultitask:NO];
+        [self restoreHostBarsIfNeeded];
+        [NSUserDefaults.standardUserDefaults setBool:NO forKey:@"LCUltimateBuiltInAnimeThemeEnabled"];
+        [NSNotificationCenter.defaultCenter postNotificationName:LCATSettingsDidChangeNotification object:[LCATSettingsStore shared]];
+        [NSNotificationCenter.defaultCenter postNotificationName:@"LCUltimateBuiltInThemeModeDidChange" object:nil];
+        return;
+    }
     LCATSettingsStore *s = [LCATSettingsStore shared];
     s.layoutMode = LCATLayoutModeNativeList;
     [s saveAndNotify];
@@ -1145,7 +1200,8 @@ static void LCATCollectNativeSearchFields(UIView *view, UIView *skip, NSMutableA
     NSArray<NSString *> *icons = @[@"list.bullet", @"square.grid.3x3.fill", @"rectangle.grid.2x2.fill", @"rectangle.split.3x1.fill", @"photo.fill", @"circle.grid.3x3.fill"];
     NSMutableArray<UIAction *> *actions = [NSMutableArray array];
     __weak typeof(self) weakSelf = self;
-    for (NSInteger i = 0; i <= 5; i++) {
+    NSInteger startIdx = LCATIsBuiltInHostManagedMode() ? 1 : 0;
+    for (NSInteger i = startIdx; i <= 5; i++) {
         NSString *title = [LCATSettingsStore nameForLayoutMode:(LCATLayoutMode)i];
         UIAction *act = [UIAction actionWithTitle:title
                                             image:[UIImage systemImageNamed:icons[(NSUInteger)i]]
@@ -2314,7 +2370,7 @@ static void LCATCollectNativeSearchFields(UIView *view, UIView *skip, NSMutableA
 
 - (void)resumeForForeground {
     LCATSettingsStore *s = [LCATSettingsStore shared];
-    if (s.layoutMode == LCATLayoutModeNativeList) return;
+    if (!LCATIsBuiltInHostManagedMode() && s.layoutMode == LCATLayoutModeNativeList) return;
     [self.backgroundEngine resumeForForeground];
     [self.mascotView resumeForForeground];
     [[LCATBGMManager shared] resumeForForeground];

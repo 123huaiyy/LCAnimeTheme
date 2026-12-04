@@ -190,12 +190,16 @@ static const NSInteger kLCATSecondaryBackdropTag = 0x4C434154;
 
 - (BOOL)shouldBeautifyNow {
     NSUserDefaults *ud = NSUserDefaults.standardUserDefaults;
-    if ([ud boolForKey:@"LCUltimateBuiltInHostManaged"] &&
+    BOOL hostManaged = [ud boolForKey:@"LCUltimateBuiltInHostManaged"];
+    if (hostManaged &&
         [ud objectForKey:@"LCUltimateBuiltInAnimeThemeEnabled"] != nil &&
         ![ud boolForKey:@"LCUltimateBuiltInAnimeThemeEnabled"]) {
         return NO;
     }
     LCATSettingsStore *s = [LCATSettingsStore shared];
+    if (hostManaged) {
+        return !self.suspended && s.beautifyOtherPages;
+    }
     return !self.suspended && s.beautifyOtherPages && s.layoutMode != LCATLayoutModeNativeList;
 }
 
@@ -405,8 +409,11 @@ static UIScrollView * _Nullable LCATFindPrimaryListScrollView(UIView *view, NSUI
     if ([vc isKindOfClass:UINavigationController.class]) {
         UINavigationController *nav = (UINavigationController *)vc;
         UIViewController *top = nav.topViewController;
+        if (!enable) {
+            [self applyThemeToNavigationController:nav enable:NO];
+        }
         if (top && top != skipVC) {
-            [self applyThemeToNavigationController:nav enable:enable];
+            if (enable) [self applyThemeToNavigationController:nav enable:YES];
             [self applyOrRestoreOnLeafController:top enable:enable force:NO];
         }
         return;

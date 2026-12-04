@@ -216,7 +216,11 @@ static void LCATPrewarmColdLaunchMedia(void) {
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         @autoreleasepool {
             LCATSettingsStore *s = [LCATSettingsStore shared];
-            if (s.layoutMode == LCATLayoutModeNativeList) return;
+            if (LCATIsBuiltInHostManaged()) {
+                if (!LCATIsBuiltInThemeEnabled()) return;
+            } else if (s.layoutMode == LCATLayoutModeNativeList) {
+                return;
+            }
             NSString *bgRel = s.portraitBackgroundPath ?: s.landscapeBackgroundPath;
             if (bgRel.length > 0 && LCATIsSafeRelativePath(bgRel)) {
                 NSString *bgFull = [LCATSubdirectory(@"Backgrounds") stringByAppendingPathComponent:bgRel];
@@ -243,6 +247,14 @@ static void LCAnimeThemeInitialize(void) {
         LCATBootTimestamp = CFAbsoluteTimeGetCurrent();
         // Auto-install bundled default theme pack on first boot (if present in built-in edition)
         LCATAutoInstallBundledDefaultThemeIfNeeded();
+        // Auto-heal stale NativeList layout persisted from older builds in host-managed mode
+        if (LCATIsBuiltInHostManaged()) {
+            LCATSettingsStore *st = [LCATSettingsStore shared];
+            if (st.layoutMode == LCATLayoutModeNativeList) {
+                st.layoutMode = LCATLayoutModeDesktopGrid;
+                [st saveAndNotify];
+            }
+        }
         // Start decoding wallpaper & mascot immediately while LiveContainer is booting!
         LCATPrewarmColdLaunchMedia();
 
