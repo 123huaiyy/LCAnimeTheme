@@ -32,8 +32,21 @@ static BOOL LCATIsBuiltInHostManagedMode(void) {
 }
 
 static BOOL LCATIsNativeSearchField(UIView *view) {
+    CGFloat h = view.bounds.size.height;
+    if (h < 22.0 || h > 88.0) return NO;
+    if ([view isKindOfClass:UISearchTextField.class]) return YES;
     if ([view isKindOfClass:UISearchBar.class]) return YES;
     NSString *name = NSStringFromClass(view.class);
+    if ([name containsString:@"Container"] ||
+        [name containsString:@"Background"] ||
+        [name containsString:@"Dimming"] ||
+        [name containsString:@"Backdrop"] ||
+        [name containsString:@"Results"] ||
+        [name containsString:@"Scope"] ||
+        [name containsString:@"Transition"] ||
+        [name containsString:@"Wrapper"]) {
+        return NO;
+    }
     return [name containsString:@"SearchField"] || [name containsString:@"SearchBar"];
 }
 
@@ -44,6 +57,18 @@ static void LCATCollectNativeSearchFields(UIView *view, UIView *skip, NSMutableA
         return;
     }
     for (UIView *sub in view.subviews) LCATCollectNativeSearchFields(sub, skip, outFrames);
+}
+
+static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIView *skip) {
+    if (!view || view == skip || view.hidden || view.alpha < 0.01) return nil;
+    if ([view isKindOfClass:UITextField.class] && [NSStringFromClass(view.class) containsString:@"Search"]) {
+        return (UITextField *)view;
+    }
+    for (UIView *sub in view.subviews) {
+        UITextField *found = LCATFindNativeSearchTextField(sub, skip);
+        if (found) return found;
+    }
+    return nil;
 }
 
 @interface LCATLauncherViewController () <UICollectionViewDataSource, UICollectionViewDelegateFlowLayout, UICollectionViewDragDelegate, UICollectionViewDropDelegate, UISearchBarDelegate, UIScrollViewDelegate, PHPickerViewControllerDelegate, UIDocumentPickerDelegate>
@@ -98,6 +123,7 @@ static void LCATCollectNativeSearchFields(UIView *view, UIView *skip, NSMutableA
 @property (nonatomic) BOOL hiddenUnlocked;
 @property (nonatomic) BOOL jiggleEditMode;
 @property (nonatomic) BOOL hadNativeTopSearch;
+@property (nonatomic) CGFloat lastNativeSearchMaxY;
 @property (nonatomic) CGFloat lastTopInset;
 @property (nonatomic) UIEdgeInsets lastSafeInsets;
 @property (nonatomic) LCATLayoutMode lastEffectiveLayout;
@@ -105,6 +131,7 @@ static void LCATCollectNativeSearchFields(UIView *view, UIView *skip, NSMutableA
 @property (nonatomic, strong, nullable) LCATAppEntry *pendingQuickIconEntry;
 @property (nonatomic, strong, nullable) LCATAppEntry *pendingJITScriptEntry;
 @property (nonatomic, strong, nullable) id nativeSearchObserver;
+@property (nonatomic, strong, nullable) id nativeSearchEndObserver;
 @end
 
 @implementation LCATLauncherViewController
@@ -341,6 +368,18 @@ static void LCATCollectNativeSearchFields(UIView *view, UIView *skip, NSMutableA
     self.nativeSearchObserver = [nc addObserverForName:UITextFieldTextDidChangeNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
         [weakSelf mirrorNativeSearchText:note.object];
     }];
+    self.nativeSearchEndObserver = [nc addObserverForName:UITextFieldTextDidEndEditingNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
+        [weakSelf mirrorNativeSearchText:note.object];
+        [weakSelf.view setNeedsLayout];
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.12 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            [weakSelf mirrorNativeSearchText:note.object];
+            [weakSelf.view setNeedsLayout];
+        });
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.40 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            [weakSelf mirrorNativeSearchText:note.object];
+            [weakSelf.view setNeedsLayout];
+        });
+    }];
 
     [self applyThemeAndSettings];
     [self refreshApps];
@@ -349,6 +388,7 @@ static void LCATCollectNativeSearchFields(UIView *view, UIView *skip, NSMutableA
 - (void)dealloc {
     [NSNotificationCenter.defaultCenter removeObserver:self];
     if (self.nativeSearchObserver) [NSNotificationCenter.defaultCenter removeObserver:self.nativeSearchObserver];
+    if (self.nativeSearchEndObserver) [NSNotificationCenter.defaultCenter removeObserver:self.nativeSearchEndObserver];
 }
 
 #pragma mark - Effective Layout Mode & Geometry
@@ -380,14 +420,17 @@ static void LCATCollectNativeSearchFields(UIView *view, UIView *skip, NSMutableA
 - (CGRect)nativeTopSearchFrame {
     UIWindow *win = self.view.window;
     if (!win) return CGRectZero;
+    CGFloat winSafeTop = win.safeAreaInsets.top;
+    CGFloat maxAllowedBottom = MIN(win.bounds.size.height * 0.35, winSafeTop + 185.0);
     NSMutableArray<NSValue *> *frames = [NSMutableArray array];
     LCATCollectNativeSearchFields(win.rootViewController.view, self.view, frames);
     CGRect result = CGRectZero;
     for (NSValue *v in frames) {
-        CGRect r = [win convertRect:v.CGRectValue toView:self.view];
-        if (r.size.width < 60 || r.size.height < 1) continue;
-        CGFloat topInWin = [self.view convertRect:r toView:nil].origin.y;
-        if (topInWin > 220) continue;
+        CGRect rWin = v.CGRectValue;
+        if (rWin.size.width < 60.0 || rWin.size.height < 22.0 || rWin.size.height > 88.0) continue;
+        if (rWin.origin.y < -10.0 || rWin.origin.y > 220.0) continue;
+        if (CGRectGetMaxY(rWin) > maxAllowedBottom) continue;
+        CGRect r = [win convertRect:rWin toView:self.view];
         result = CGRectIsEmpty(result) ? r : CGRectUnion(result, r);
     }
     return result;
@@ -396,11 +439,27 @@ static void LCATCollectNativeSearchFields(UIView *view, UIView *skip, NSMutableA
 - (void)syncWithHostNavigationGeometry {
     CGFloat top = [self hostTopInset];
     UIEdgeInsets safe = self.view.safeAreaInsets;
-    BOOL hasNativeSearch = !CGRectIsEmpty([self nativeTopSearchFrame]);
-    if (fabs(top - self.lastTopInset) > 0.5 ||
+    CGRect ns = [self nativeTopSearchFrame];
+    BOOL hasNativeSearch = !CGRectIsEmpty(ns);
+    CGFloat nsMaxY = hasNativeSearch ? CGRectGetMaxY(ns) : 0.0;
+    BOOL headerOutOfBounds = (self.view.bounds.size.height > 200.0 &&
+                              CGRectGetMinY(self.headerGlassBar.frame) > self.view.bounds.size.height * 0.40);
+    if (headerOutOfBounds ||
+        fabs(top - self.lastTopInset) > 0.5 ||
         !UIEdgeInsetsEqualToEdgeInsets(safe, self.lastSafeInsets) ||
-        hasNativeSearch != self.hadNativeTopSearch) {
+        hasNativeSearch != self.hadNativeTopSearch ||
+        fabs(nsMaxY - self.lastNativeSearchMaxY) > 0.5) {
         [self.view setNeedsLayout];
+    }
+    // Sync native search text clearing (e.g. when tapping X / Cancel on iOS 26/27 search bar)
+    if (self.searchGlassWrap.hidden && self.view.window) {
+        UITextField *nativeTF = LCATFindNativeSearchTextField(self.view.window.rootViewController.view, self.view);
+        NSString *nativeTxt = nativeTF ? (nativeTF.text ?: @"") : @"";
+        NSString *curTxt = self.searchBar.text ?: @"";
+        if (![curTxt isEqualToString:nativeTxt]) {
+            self.searchBar.text = nativeTxt;
+            [self filterApps];
+        }
     }
 }
 
@@ -427,7 +486,9 @@ static void LCATCollectNativeSearchFields(UIView *view, UIView *skip, NSMutableA
     CGFloat navBarY = winSafeTop;
     if (self.navigationController && !self.navigationController.navigationBarHidden && self.navigationController.navigationBar) {
         CGRect nb = [self.navigationController.navigationBar convertRect:self.navigationController.navigationBar.bounds toView:self.view];
-        navBarY = MAX(winSafeTop, nb.origin.y);
+        if (!CGRectIsEmpty(nb) && nb.origin.y >= winSafeTop && nb.origin.y <= winSafeTop + 40.0) {
+            navBarY = nb.origin.y;
+        }
     }
     CGFloat toolbarBottom = MAX(winSafeTop + 48.0, navBarY + 50.0);
     CGFloat top = [self hostTopInset];
@@ -438,10 +499,17 @@ static void LCATCollectNativeSearchFields(UIView *view, UIView *skip, NSMutableA
     } else {
         top = toolbarBottom + 10.0;
     }
+    // Hard safety guard: never allow transient iOS 26/27 UISearchController overlays or bottom-docked bars to push launcher content off-screen
+    CGFloat maxAllowedTop = MIN(h * 0.34, winSafeTop + 175.0);
+    CGFloat minAllowedTop = toolbarBottom + 4.0;
+    if (isnan(top) || isinf(top) || top > maxAllowedTop || top < minAllowedTop) {
+        top = MIN(maxAllowedTop, toolbarBottom + 10.0);
+    }
 
     self.lastTopInset = [self hostTopInset];
     self.lastSafeInsets = safe;
     self.hadNativeTopSearch = hasNativeTopSearch;
+    self.lastNativeSearchMaxY = hasNativeTopSearch ? CGRectGetMaxY(nativeSearch) : 0.0;
 
     self.launcherPanel.frame = b;
     self.backgroundEngine.frame = b;
