@@ -10,6 +10,7 @@
 static const void *kLCATSecondaryBackdropKey = &kLCATSecondaryBackdropKey;
 static const void *kLCATBeautifyStateKey = &kLCATBeautifyStateKey;
 static const void *kLCATBarStyleRevisionKey = &kLCATBarStyleRevisionKey;
+static const void *kLCATOriginalScrollBgColorKey = &kLCATOriginalScrollBgColorKey;
 static const NSInteger kLCATSecondaryBackdropTag = 0x4C434154;
 
 @interface LCATBeautifyState : NSObject
@@ -87,23 +88,47 @@ static const NSInteger kLCATSecondaryBackdropTag = 0x4C434154;
     self.cornerEmblemRight.frame = CGRectMake(MAX(14.0, b.size.width - 40.0), bottomY, 26.0, 26.0);
 }
 
+- (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {
+    [super traitCollectionDidChange:previousTraitCollection];
+    if (previousTraitCollection &&
+        previousTraitCollection.userInterfaceStyle != self.traitCollection.userInterfaceStyle) {
+        [self applyThemeWithCachedImage:self.wallpaperView.image];
+    }
+}
+
 - (void)applyThemeWithCachedImage:(nullable UIImage *)wallpaper {
     LCATSettingsStore *s = [LCATSettingsStore shared];
     LCATThemePreset *p = [s activePreset];
 
-    self.gradLayer.colors = @[(id)p.canvasTopColor.CGColor, (id)p.canvasBottomColor.CGColor];
-    self.wallpaperView.image = wallpaper;
-    self.wallpaperView.alpha = wallpaper ? (p.isDark ? MIN(0.52, MAX(0.24, s.backgroundOpacity * 0.48))
-                                                     : MIN(0.56, MAX(0.26, s.backgroundOpacity * 0.52))) : 0.0;
+    // Respect the host view's real system Light/Dark appearance so secondary pages
+    // (Settings, Sources, Tweaks) never mysteriously flip into Dark Mode when switching anime themes.
+    BOOL effectiveDark = (self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark);
+    UIColor *topColor = nil;
+    UIColor *bottomColor = nil;
+    if (p.isDark == effectiveDark) {
+        topColor = p.canvasTopColor;
+        bottomColor = p.canvasBottomColor;
+    } else if (effectiveDark) {
+        topColor = [UIColor colorWithRed:0.08 green:0.09 blue:0.12 alpha:1.0];
+        bottomColor = [UIColor colorWithRed:0.12 green:0.13 blue:0.18 alpha:1.0];
+    } else {
+        topColor = UIColor.systemGroupedBackgroundColor;
+        bottomColor = UIColor.secondarySystemGroupedBackgroundColor;
+    }
 
-    if (!self.blurInitialized || self.lastBlurWasDark != p.isDark) {
+    self.gradLayer.colors = @[(id)topColor.CGColor, (id)bottomColor.CGColor];
+    self.wallpaperView.image = wallpaper;
+    self.wallpaperView.alpha = wallpaper ? (effectiveDark ? MIN(0.46, MAX(0.20, s.backgroundOpacity * 0.44))
+                                                          : MIN(0.42, MAX(0.18, s.backgroundOpacity * 0.40))) : 0.0;
+
+    if (!self.blurInitialized || self.lastBlurWasDark != effectiveDark) {
         self.blurInitialized = YES;
-        self.lastBlurWasDark = p.isDark;
-        UIBlurEffectStyle style = p.isDark ? UIBlurEffectStyleSystemUltraThinMaterialDark : UIBlurEffectStyleSystemUltraThinMaterialLight;
+        self.lastBlurWasDark = effectiveDark;
+        UIBlurEffectStyle style = effectiveDark ? UIBlurEffectStyleSystemUltraThinMaterialDark : UIBlurEffectStyleSystemUltraThinMaterialLight;
         self.frostBlurView.effect = [UIBlurEffect effectWithStyle:style];
     }
     self.frostBlurView.alpha = (s.ultraMinimalMode || !wallpaper) ? 0.0 : MIN(0.70, MAX(0.22, s.backgroundBlur * 0.68));
-    self.tintVeil.backgroundColor = [p.canvasTopColor colorWithAlphaComponent:wallpaper ? (p.isDark ? 0.34 : 0.20) : 0.06];
+    self.tintVeil.backgroundColor = [topColor colorWithAlphaComponent:wallpaper ? (effectiveDark ? 0.42 : 0.36) : 0.06];
 
     // Only draw extra corner emblems when there is no wallpaper (avoids doubling baked icons on Rāna wallpaper)
     if (!wallpaper && s.ranaDecorationsEnabled && !s.ultraMinimalMode) {
@@ -229,34 +254,32 @@ static UIScrollView * _Nullable LCATFindPrimaryListScrollView(UIView *view, NSUI
 
     LCATSettingsStore *s = [LCATSettingsStore shared];
     LCATThemePreset *p = [s activePreset];
+    // Never force Light/Dark override on host navigation controllers — always follow iOS system appearance.
+    if (nav.overrideUserInterfaceStyle != UIUserInterfaceStyleUnspecified) {
+        nav.overrideUserInterfaceStyle = UIUserInterfaceStyleUnspecified;
+    }
     if (enable && s.applyGlobalBarTheming) {
         nav.navigationBar.tintColor = [s resolvedPrimaryColor];
-        UIUserInterfaceStyle desired = p.isDark ? UIUserInterfaceStyleDark : UIUserInterfaceStyleLight;
-        if (nav.overrideUserInterfaceStyle != desired) {
-            nav.overrideUserInterfaceStyle = desired;
-        }
         // On iOS 26/27, preserve native Liquid Glass navigation bars & large titles completely!
         if (!LCATIsNativeLiquidGlassAvailable()) {
+            BOOL navDark = (nav.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark);
             UINavigationBarAppearance *std = [UINavigationBarAppearance new];
             [std configureWithTransparentBackground];
-            std.backgroundEffect = [UIBlurEffect effectWithStyle:p.isDark ? UIBlurEffectStyleSystemUltraThinMaterialDark : UIBlurEffectStyleSystemUltraThinMaterialLight];
-            std.backgroundColor = [p.cardTintColor colorWithAlphaComponent:p.isDark ? 0.16 : 0.22];
-            std.titleTextAttributes = @{NSForegroundColorAttributeName: [s resolvedTextColor]};
-            std.largeTitleTextAttributes = @{NSForegroundColorAttributeName: [s resolvedTextColor]};
+            std.backgroundEffect = [UIBlurEffect effectWithStyle:navDark ? UIBlurEffectStyleSystemUltraThinMaterialDark : UIBlurEffectStyleSystemUltraThinMaterialLight];
+            std.backgroundColor = [p.cardTintColor colorWithAlphaComponent:navDark ? 0.16 : 0.22];
+            std.titleTextAttributes = @{NSForegroundColorAttributeName: UIColor.labelColor};
+            std.largeTitleTextAttributes = @{NSForegroundColorAttributeName: UIColor.labelColor};
 
             UINavigationBarAppearance *edge = [UINavigationBarAppearance new];
             [edge configureWithTransparentBackground];
-            edge.titleTextAttributes = @{NSForegroundColorAttributeName: [s resolvedTextColor]};
-            edge.largeTitleTextAttributes = @{NSForegroundColorAttributeName: [s resolvedTextColor]};
+            edge.titleTextAttributes = @{NSForegroundColorAttributeName: UIColor.labelColor};
+            edge.largeTitleTextAttributes = @{NSForegroundColorAttributeName: UIColor.labelColor};
 
             nav.navigationBar.standardAppearance = std;
             nav.navigationBar.scrollEdgeAppearance = edge;
         }
     } else if (!enable) {
         nav.navigationBar.tintColor = nil;
-        if (nav.overrideUserInterfaceStyle != UIUserInterfaceStyleUnspecified) {
-            nav.overrideUserInterfaceStyle = UIUserInterfaceStyleUnspecified;
-        }
         if (!LCATIsNativeLiquidGlassAvailable()) {
             UINavigationBarAppearance *def = [UINavigationBarAppearance new];
             [def configureWithDefaultBackground];
@@ -275,13 +298,17 @@ static UIScrollView * _Nullable LCATFindPrimaryListScrollView(UIView *view, NSUI
 
     LCATSettingsStore *s = [LCATSettingsStore shared];
     LCATThemePreset *p = [s activePreset];
+    if (tbc.overrideUserInterfaceStyle != UIUserInterfaceStyleUnspecified) {
+        tbc.overrideUserInterfaceStyle = UIUserInterfaceStyleUnspecified;
+    }
     if (enable && s.applyGlobalBarTheming) {
         tbc.tabBar.tintColor = [s resolvedPrimaryColor];
         if (!LCATIsNativeLiquidGlassAvailable()) {
+            BOOL tabDark = (tbc.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark);
             UITabBarAppearance *ap = [UITabBarAppearance new];
             [ap configureWithTransparentBackground];
-            ap.backgroundEffect = [UIBlurEffect effectWithStyle:p.isDark ? UIBlurEffectStyleSystemUltraThinMaterialDark : UIBlurEffectStyleSystemUltraThinMaterialLight];
-            ap.backgroundColor = [p.cardTintColor colorWithAlphaComponent:p.isDark ? 0.22 : 0.28];
+            ap.backgroundEffect = [UIBlurEffect effectWithStyle:tabDark ? UIBlurEffectStyleSystemUltraThinMaterialDark : UIBlurEffectStyleSystemUltraThinMaterialLight];
+            ap.backgroundColor = [p.cardTintColor colorWithAlphaComponent:tabDark ? 0.22 : 0.28];
             tbc.tabBar.standardAppearance = ap;
             tbc.tabBar.scrollEdgeAppearance = ap;
         }
@@ -332,17 +359,24 @@ static UIScrollView * _Nullable LCATFindPrimaryListScrollView(UIView *view, NSUI
     }
 
     LCATSettingsStore *s = [LCATSettingsStore shared];
-    LCATThemePreset *p = [s activePreset];
     LCATSecondaryBackdropView *bg = objc_getAssociatedObject(vc, kLCATSecondaryBackdropKey);
+
+    // Always let SwiftUI secondary pages follow iOS system Light/Dark appearance.
+    if (vc.overrideUserInterfaceStyle != UIUserInterfaceStyleUnspecified) {
+        vc.overrideUserInterfaceStyle = UIUserInterfaceStyleUnspecified;
+    }
 
     if (enable) {
         vc.view.tintColor = [s resolvedPrimaryColor];
-        UIUserInterfaceStyle desired = p.isDark ? UIUserInterfaceStyleDark : UIUserInterfaceStyleLight;
-        if (vc.overrideUserInterfaceStyle != desired) {
-            vc.overrideUserInterfaceStyle = desired;
-        }
 
         if (listScroll) {
+            if (!objc_getAssociatedObject(listScroll, kLCATOriginalScrollBgColorKey)) {
+                UIColor *origColor = listScroll.backgroundColor;
+                if (!origColor || [origColor isEqual:UIColor.clearColor]) {
+                    origColor = UIColor.systemGroupedBackgroundColor;
+                }
+                objc_setAssociatedObject(listScroll, kLCATOriginalScrollBgColorKey, origColor, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            }
             if (!bg) {
                 bg = [[LCATSecondaryBackdropView alloc] initWithFrame:listScroll.bounds];
                 objc_setAssociatedObject(vc, kLCATSecondaryBackdropKey, bg, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -374,20 +408,21 @@ static UIScrollView * _Nullable LCATFindPrimaryListScrollView(UIView *view, NSUI
         state.appliedEnabled = YES;
         [self.trackedControllers addObject:vc];
     } else {
+        UIColor *restoredColor = listScroll ? objc_getAssociatedObject(listScroll, kLCATOriginalScrollBgColorKey) : nil;
+        if (!restoredColor || [restoredColor isEqual:UIColor.clearColor]) {
+            restoredColor = UIColor.systemGroupedBackgroundColor;
+        }
         if ([listScroll isKindOfClass:UICollectionView.class]) {
             UICollectionView *cv = (UICollectionView *)listScroll;
             if (cv.backgroundView.tag == kLCATSecondaryBackdropTag) cv.backgroundView = nil;
-            cv.backgroundColor = nil;
+            cv.backgroundColor = restoredColor;
         } else if ([listScroll isKindOfClass:UITableView.class]) {
             UITableView *tv = (UITableView *)listScroll;
             if (tv.backgroundView.tag == kLCATSecondaryBackdropTag) tv.backgroundView = nil;
-            tv.backgroundColor = nil;
+            tv.backgroundColor = restoredColor;
         }
         objc_setAssociatedObject(vc, kLCATSecondaryBackdropKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         vc.view.tintColor = nil;
-        if (vc.overrideUserInterfaceStyle != UIUserInterfaceStyleUnspecified) {
-            vc.overrideUserInterfaceStyle = UIUserInterfaceStyleUnspecified;
-        }
         state.appliedRevision = self.styleRevision;
         state.appliedEnabled = NO;
         state.mountRetries = 0;
@@ -400,21 +435,31 @@ static UIScrollView * _Nullable LCATFindPrimaryListScrollView(UIView *view, NSUI
     if ([vc isKindOfClass:UITabBarController.class]) {
         UITabBarController *tbc = (UITabBarController *)vc;
         [self applyThemeToTabBarController:tbc enable:enable];
-        if (tbc.selectedViewController) {
-            [self walkAndStyleController:tbc.selectedViewController skipping:skipVC enable:enable];
+        if (!enable) {
+            for (UIViewController *tabVC in tbc.viewControllers) {
+                [self walkAndStyleController:tabVC skipping:skipVC enable:NO];
+            }
+        } else if (tbc.selectedViewController) {
+            [self walkAndStyleController:tbc.selectedViewController skipping:skipVC enable:YES];
         }
         return;
     }
 
     if ([vc isKindOfClass:UINavigationController.class]) {
         UINavigationController *nav = (UINavigationController *)vc;
-        UIViewController *top = nav.topViewController;
         if (!enable) {
             [self applyThemeToNavigationController:nav enable:NO];
+            for (UIViewController *stackVC in nav.viewControllers) {
+                if (stackVC != skipVC) {
+                    [self applyOrRestoreOnLeafController:stackVC enable:NO force:NO];
+                }
+            }
+            return;
         }
+        UIViewController *top = nav.topViewController;
         if (top && top != skipVC) {
-            if (enable) [self applyThemeToNavigationController:nav enable:YES];
-            [self applyOrRestoreOnLeafController:top enable:enable force:NO];
+            [self applyThemeToNavigationController:nav enable:YES];
+            [self applyOrRestoreOnLeafController:top enable:YES force:NO];
         }
         return;
     }
@@ -444,6 +489,17 @@ static UIScrollView * _Nullable LCATFindPrimaryListScrollView(UIView *view, NSUI
             [self applyThemeToTabBarController:vc.tabBarController enable:enable];
         }
         [self applyOrRestoreOnLeafController:vc enable:enable force:YES];
+    }
+    if (!enable) {
+        for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+            if (![scene isKindOfClass:UIWindowScene.class]) continue;
+            UIWindowScene *ws = (UIWindowScene *)scene;
+            for (UIWindow *window in ws.windows) {
+                if (window.rootViewController) {
+                    [self walkAndStyleController:window.rootViewController skipping:nil enable:NO];
+                }
+            }
+        }
     }
 }
 
