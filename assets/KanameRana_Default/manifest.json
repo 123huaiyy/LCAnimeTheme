@@ -6,7 +6,7 @@
   "version": "1.0.0",
   "description": "以要乐奈为灵感的清新薄荷抹茶与异色瞳（琥珀金 × 宝石蓝）液态玻璃主题包，融合参考立绘、网络搜索官方表情与自制水晶装饰小图标。",
   "themePresetId": "rana_matcha",
-  "layoutMode": 2,
+  "layoutMode": 1,
   "colors": {
     "primary": "#47C778",
     "secondary": "#E8B848",
@@ -18,39 +18,39 @@
   "background": {
     "portrait": "portrait_bg.jpg",
     "landscape": "landscape_bg.jpg",
-    "blur": 0.08,
+    "blur": 0.0,
     "brightness": 0.0,
-    "opacity": 0.96,
+    "opacity": 0.88,
     "scale": 1.0,
     "offsetX": 0.0,
     "offsetY": 0.0,
     "cropMode": "fill",
-    "parallax": true
+    "parallax": false
   },
   "particles": {
-    "enabled": true,
-    "type": "rana_matcha",
-    "density": 24,
-    "speed": 0.85
+    "enabled": false,
+    "type": "none",
+    "density": 14,
+    "speed": 0.75
   },
   "glass": {
-    "enabled": true,
-    "preferNativeLiquidGlass": true,
-    "intensity": 0.78,
-    "cardOpacity": 0.72,
-    "navBarStyle": "glass",
-    "buttonStyle": "liquid_pill",
-    "popupStyle": "liquid_glass"
+    "enabled": false,
+    "preferNativeLiquidGlass": false,
+    "intensity": 0.35,
+    "cardOpacity": 0.78,
+    "navBarStyle": "floating_pill",
+    "buttonStyle": "minimal",
+    "popupStyle": "clean_light"
   },
   "mascot": {
-    "enabled": true,
+    "enabled": false,
     "image": "mascot.png",
     "x": 0.82,
     "y": 0.76,
     "scale": 0.92,
     "opacity": 0.95,
     "aboveApps": false,
-    "breathing": true,
+    "breathing": false,
     "dialogues": [
       "抹茶芭菲……还有吗？",
       "おもしれーやつ，今天想玩哪款游戏？",

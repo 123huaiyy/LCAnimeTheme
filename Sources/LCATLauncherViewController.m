@@ -162,9 +162,9 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
     self.mascotView = [LCATMascotView new];
     [self.launcherPanel addSubview:self.mascotView];
 
-    // Top Liquid Glass Header Bar
-    self.headerGlassBar = [[LCATGlassView alloc] initWithCornerRadius:18.0];
-    self.headerGlassBar.interactiveGlass = YES;
+    // Top Minimal Header Bar
+    self.headerGlassBar = [[LCATGlassView alloc] initWithCornerRadius:14.0];
+    self.headerGlassBar.interactiveGlass = NO;
     [self.launcherPanel addSubview:self.headerGlassBar];
 
     self.nativeButton = [UIButton buttonWithType:UIButtonTypeSystem];
@@ -201,16 +201,9 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
     [self.headerGlassBar.contentView addSubview:self.sideStoreButton];
 
     self.settingsButton = [UIButton buttonWithType:UIButtonTypeSystem];
-    UIImage *pawImg = [LCATRanaPawIcon() imageWithRenderingMode:UIImageRenderingModeAlwaysOriginal];
-    if (pawImg) {
-        UIGraphicsImageRenderer *r = [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(19, 19)];
-        pawImg = [[r imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
-            [pawImg drawInRect:CGRectMake(0, 0, 19, 19)];
-        }] imageWithRenderingMode:UIImageRenderingModeAlwaysOriginal];
-    }
-    [self.settingsButton setImage:pawImg ?: [UIImage systemImageNamed:@"sparkles"] forState:UIControlStateNormal];
-    [self.settingsButton setTitle:@" 主题美化" forState:UIControlStateNormal];
-    self.settingsButton.titleLabel.font = [UIFont systemFontOfSize:13 weight:UIFontWeightBold];
+    [self.settingsButton setImage:[UIImage systemImageNamed:@"paintbrush.fill"] forState:UIControlStateNormal];
+    [self.settingsButton setTitle:@" 主题" forState:UIControlStateNormal];
+    self.settingsButton.titleLabel.font = [UIFont systemFontOfSize:13 weight:UIFontWeightSemibold];
     [self.settingsButton addTarget:self action:@selector(openThemeSettings) forControlEvents:UIControlEventTouchUpInside];
     [self.headerGlassBar.contentView addSubview:self.settingsButton];
 
@@ -223,8 +216,8 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
     [self.doneEditingButton addTarget:self action:@selector(exitJiggleEditMode) forControlEvents:UIControlEventTouchUpInside];
     [self.headerGlassBar.contentView addSubview:self.doneEditingButton];
 
-    // Search Bar wrapped in subtle glass
-    self.searchGlassWrap = [[LCATGlassView alloc] initWithCornerRadius:14.0];
+    // Search Bar wrapped in clean capsule
+    self.searchGlassWrap = [[LCATGlassView alloc] initWithCornerRadius:12.0];
     [self.launcherPanel addSubview:self.searchGlassWrap];
     self.searchBar = [UISearchBar new];
     self.searchBar.searchBarStyle = UISearchBarStyleMinimal;
@@ -350,12 +343,12 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
     };
 
     // Floating return pill (only visible in Native List Mode)
-    self.returnPillGlass = [[LCATGlassView alloc] initWithCornerRadius:22.0];
-    self.returnPillGlass.interactiveGlass = YES;
+    self.returnPillGlass = [[LCATGlassView alloc] initWithCornerRadius:20.0];
+    self.returnPillGlass.interactiveGlass = NO;
     [self.view addSubview:self.returnPillGlass];
 
     self.returnButton = [UIButton buttonWithType:UIButtonTypeSystem];
-    [self.returnButton setImage:pawImg ?: [UIImage systemImageNamed:@"sparkles"] forState:UIControlStateNormal];
+    [self.returnButton setImage:[UIImage systemImageNamed:@"paintbrush.fill"] forState:UIControlStateNormal];
     [self.returnButton setTitle:@" 主题启动器" forState:UIControlStateNormal];
     self.returnButton.titleLabel.font = [UIFont systemFontOfSize:13.5 weight:UIFontWeightBold];
     [self.returnButton addTarget:self action:@selector(returnFromNativeMode) forControlEvents:UIControlEventTouchUpInside];
@@ -391,6 +384,24 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
     [NSNotificationCenter.defaultCenter removeObserver:self];
     if (self.nativeSearchObserver) [NSNotificationCenter.defaultCenter removeObserver:self.nativeSearchObserver];
     if (self.nativeSearchEndObserver) [NSNotificationCenter.defaultCenter removeObserver:self.nativeSearchEndObserver];
+}
+
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    self.wasAway = NO;
+    [self syncWithHostNavigationGeometry];
+    [self resumeForForeground];
+}
+
+- (void)viewDidAppear:(BOOL)animated {
+    [super viewDidAppear:animated];
+    [self syncWithHostNavigationGeometry];
+}
+
+- (void)viewDidDisappear:(BOOL)animated {
+    [super viewDidDisappear:animated];
+    self.wasAway = YES;
+    [self suspendForBackgroundOrMultitask:NO];
 }
 
 #pragma mark - Effective Layout Mode & Geometry
@@ -523,14 +534,14 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
     self.backgroundEngine.frame = b;
     self.mascotView.frame = b;
 
-    CGFloat sidePad = (s.navBarStyle == LCATNavBarStyleFloatingPill) ? 18.0 : 12.0;
-    CGFloat barH = (s.navBarStyle == LCATNavBarStyleCompact) ? 38.0 : 44.0;
+    CGFloat sidePad = (s.navBarStyle == LCATNavBarStyleFloatingPill) ? 16.0 : 12.0;
+    CGFloat barH = (s.navBarStyle == LCATNavBarStyleCompact) ? 36.0 : 40.0;
     self.headerGlassBar.frame = CGRectMake(sidePad, top, MAX(0, w - sidePad * 2.0), barH);
     [self layoutHeaderButtons];
 
     CGFloat contentTop = CGRectGetMaxY(self.headerGlassBar.frame) + 8.0;
     if (!hasNativeTopSearch) {
-        self.searchGlassWrap.frame = CGRectMake(sidePad, contentTop, MAX(0, w - sidePad * 2.0), 40.0);
+        self.searchGlassWrap.frame = CGRectMake(sidePad, contentTop, MAX(0, w - sidePad * 2.0), 36.0);
         self.searchBar.frame = CGRectInset(self.searchGlassWrap.bounds, 2.0, -4.0);
         contentTop = CGRectGetMaxY(self.searchGlassWrap.frame) + 6.0;
     }
@@ -609,7 +620,8 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
     CGFloat layoutW = compact ? 58.0 : 64.0;
     CGFloat iconBtnW = compact ? 28.0 : 30.0;
     CGFloat jitW = showJITTitle ? 54.0 : iconBtnW;
-    CGFloat settingsW = compact ? 84.0 : 94.0;
+    BOOL ranaDecor = [LCATSettingsStore shared].ranaDecorationsEnabled;
+    CGFloat settingsW = ranaDecor ? (compact ? 84.0 : 94.0) : (compact ? 64.0 : 72.0);
 
     [self.jitButton setTitle:showJITTitle ? @" JIT" : @"" forState:UIControlStateNormal];
 
@@ -735,6 +747,20 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
     self.jitButton.tintColor = [UIColor colorWithRed:0.94 green:0.55 blue:0.18 alpha:1.0];
     LCATStyleButton(self.sideStoreButton, s.buttonStyle, primary, textColor, preset.isDark);
     LCATStyleButton(self.settingsButton, s.buttonStyle, primary, textColor, preset.isDark);
+    if (s.ranaDecorationsEnabled) {
+        UIImage *pawImg = [LCATRanaPawIcon() imageWithRenderingMode:UIImageRenderingModeAlwaysOriginal];
+        if (pawImg) {
+            UIGraphicsImageRenderer *r = [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(18, 18)];
+            pawImg = [[r imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
+                [pawImg drawInRect:CGRectMake(0, 0, 18, 18)];
+            }] imageWithRenderingMode:UIImageRenderingModeAlwaysOriginal];
+        }
+        [self.settingsButton setImage:pawImg ?: [UIImage systemImageNamed:@"paintbrush.fill"] forState:UIControlStateNormal];
+        [self.settingsButton setTitle:@" 主题美化" forState:UIControlStateNormal];
+    } else {
+        [self.settingsButton setImage:[UIImage systemImageNamed:@"paintbrush.fill"] forState:UIControlStateNormal];
+        [self.settingsButton setTitle:@" 主题" forState:UIControlStateNormal];
+    }
     LCATStyleButton(self.consoleLaunchBtn, s.buttonStyle, primary, textColor, preset.isDark);
     LCATStyleButton(self.consoleEditBtn, s.buttonStyle, primary, textColor, preset.isDark);
 
@@ -1509,20 +1535,19 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
         BOOL active = [it[@"key"] isEqualToString:selected];
         UIButton *pill = [UIButton buttonWithType:UIButtonTypeSystem];
         [pill setTitle:[NSString stringWithFormat:@"  %@  ", it[@"title"]] forState:UIControlStateNormal];
-        pill.titleLabel.font = [[LCATFontManager shared] fontOfSize:12.0 weight:active ? UIFontWeightBold : UIFontWeightMedium];
+        pill.titleLabel.font = [[LCATFontManager shared] fontOfSize:12.5 weight:active ? UIFontWeightSemibold : UIFontWeightRegular];
         pill.layer.cornerRadius = 13.0;
         pill.layer.cornerCurve = kCACornerCurveContinuous;
         pill.tag = (NSInteger)i;
         [pill.heightAnchor constraintEqualToConstant:26.0].active = YES;
         if (active) {
-            pill.backgroundColor = [primary colorWithAlphaComponent:0.88];
-            [pill setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
+            pill.backgroundColor = [primary colorWithAlphaComponent:preset.isDark ? 0.24 : 0.16];
+            [pill setTitleColor:primary forState:UIControlStateNormal];
             pill.layer.borderWidth = 0.0;
         } else {
-            pill.backgroundColor = [preset.cardTintColor colorWithAlphaComponent:preset.isDark ? 0.36 : 0.52];
-            [pill setTitleColor:textColor forState:UIControlStateNormal];
-            pill.layer.borderWidth = 0.75;
-            pill.layer.borderColor = [[s resolvedCardBorderColor] colorWithAlphaComponent:0.45].CGColor;
+            pill.backgroundColor = UIColor.clearColor;
+            [pill setTitleColor:[textColor colorWithAlphaComponent:0.75] forState:UIControlStateNormal];
+            pill.layer.borderWidth = 0.0;
         }
         [pill addTarget:self action:@selector(categoryPillTapped:) forControlEvents:UIControlEventTouchUpInside];
         [self.categoryStack addArrangedSubview:pill];
@@ -1530,9 +1555,9 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
 
     UIButton *manage = [UIButton buttonWithType:UIButtonTypeSystem];
     [manage setTitle:@" + 分类 " forState:UIControlStateNormal];
-    manage.titleLabel.font = [[LCATFontManager shared] fontOfSize:11.5 weight:UIFontWeightMedium];
+    manage.titleLabel.font = [[LCATFontManager shared] fontOfSize:11.5 weight:UIFontWeightRegular];
     manage.layer.cornerRadius = 13.0;
-    manage.backgroundColor = [preset.cardTintColor colorWithAlphaComponent:preset.isDark ? 0.25 : 0.38];
+    manage.backgroundColor = UIColor.clearColor;
     [manage setTitleColor:[s resolvedSecondaryTextColor] forState:UIControlStateNormal];
     [manage.heightAnchor constraintEqualToConstant:26.0].active = YES;
     manage.showsMenuAsPrimaryAction = YES;

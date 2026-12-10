@@ -229,57 +229,57 @@
     self.customTextColorHex = nil;
     self.customCardBorderColorHex = nil;
 
-    self.layoutMode = LCATLayoutModeAnimeCard;
+    self.layoutMode = LCATLayoutModeDesktopGrid;
     self.columnsPerRow = 4;
-    self.iconSize = 60.0;
-    self.itemSpacing = 12.0;
+    self.iconSize = 58.0;
+    self.itemSpacing = 14.0;
     self.iconCornerRadius = 0.0; // 0 = adaptive squircle
-    self.iconBorderEnabled = YES;
-    self.iconGlowEnabled = YES;
-    self.cardOpacity = 0.72;
+    self.iconBorderEnabled = NO;
+    self.iconGlowEnabled = NO;
+    self.cardOpacity = 0.78;
     self.showAppNames = YES;
     self.fontSize = 13.0;
     self.showJITBadge = YES;
-    self.autoSwitchThemePerGame = YES;
+    self.autoSwitchThemePerGame = NO;
     self.autoLandscapeConsoleMode = YES;
 
     self.fontStyleKey = @"rounded";
     self.customFontPath = nil;
 
-    self.liquidGlassEnabled = YES;
-    self.preferNativeLiquidGlass = YES;
-    self.glassIntensity = 0.78;
-    self.navBarStyle = LCATNavBarStyleGlass;
-    self.buttonStyle = LCATButtonStyleLiquidPill;
-    self.popupStyle = LCATPopupStyleLiquidGlass;
+    self.liquidGlassEnabled = NO;
+    self.preferNativeLiquidGlass = NO;
+    self.glassIntensity = 0.35;
+    self.navBarStyle = LCATNavBarStyleFloatingPill;
+    self.buttonStyle = LCATButtonStyleMinimal;
+    self.popupStyle = LCATPopupStyleCleanLight;
     self.applyGlobalBarTheming = YES;
     self.beautifyOtherPages = YES;
 
     self.portraitBackgroundPath = nil;
     self.landscapeBackgroundPath = nil;
-    self.backgroundBlur = 0.06;
+    self.backgroundBlur = 0.0;
     self.backgroundBrightness = 0.0;
-    self.backgroundOpacity = 0.96;
+    self.backgroundOpacity = 0.88;
     self.backgroundScale = 1.0;
     self.backgroundOffsetX = 0.0;
     self.backgroundOffsetY = 0.0;
     self.backgroundCropMode = LCATCropModeAspectFill;
-    self.parallaxEnabled = YES;
+    self.parallaxEnabled = NO;
 
-    self.particlesEnabled = YES;
-    self.particleType = LCATParticleTypeRanaMatcha;
-    self.particleDensity = 24;
-    self.particleSpeed = 0.85;
+    self.particlesEnabled = NO;
+    self.particleType = LCATParticleTypeNone;
+    self.particleDensity = 14;
+    self.particleSpeed = 0.75;
 
     self.animationsEnabled = YES;
     self.animationSpeed = 1.0;
-    self.animCardScaleEnabled = YES;
-    self.animIconBounceEnabled = YES;
-    self.animBgCrossfadeEnabled = YES;
-    self.animLaunchFlashEnabled = YES;
-    self.animMenuGlassEnabled = YES;
-    self.animButtonGlowEnabled = YES;
-    self.hapticStrength = 0.65;
+    self.animCardScaleEnabled = NO;
+    self.animIconBounceEnabled = NO;
+    self.animBgCrossfadeEnabled = NO;
+    self.animLaunchFlashEnabled = NO;
+    self.animMenuGlassEnabled = NO;
+    self.animButtonGlowEnabled = NO;
+    self.hapticStrength = 0.55;
 
     self.mascotEnabled = NO;
     self.mascotImagePath = nil;
@@ -289,7 +289,7 @@
     self.mascotScale = 0.90;
     self.mascotOpacity = 0.95;
     self.mascotAboveApps = NO;
-    self.mascotBreathingEnabled = YES;
+    self.mascotBreathingEnabled = NO;
     self.mascotVoiceFiles = @[];
     self.mascotDialogues = @[
         @"抹茶芭菲……还有吗？",
@@ -315,7 +315,7 @@
 
     self.lowPowerMode = NO;
     self.ultraMinimalMode = NO;
-    self.ranaDecorationsEnabled = YES;
+    self.ranaDecorationsEnabled = NO;
     self.appSortOrder = @[];
 
     self.sortMode = LCATSortModeCustom;
@@ -323,10 +323,10 @@
     self.selectedCategoryKey = @"__all__";
     self.showCategoryBar = YES;
     self.showStatusPill = NO;
-    self.autoGameAccentColor = YES;
+    self.autoGameAccentColor = NO;
     self.openDetailOnTap = NO;
     self.gameControllerEnabled = YES;
-    self.showMiniBGMController = YES;
+    self.showMiniBGMController = NO;
 }
 
 - (NSString *)settingsFilePath {
@@ -451,6 +451,44 @@ static CGFloat LCATOptFloat(NSDictionary *d, NSString *k, CGFloat def, CGFloat l
     self.openDetailOnTap = LCATOptBool(d, @"openDetailOnTap", self.openDetailOnTap);
     self.gameControllerEnabled = LCATOptBool(d, @"gameControllerEnabled", self.gameControllerEnabled);
     self.showMiniBGMController = LCATOptBool(d, @"showMiniBGMController", self.showMiniBGMController);
+
+    // One-time migration from v1/v2 heavy-FX defaults to cool minimalist defaults
+    if (cfgRev < 3) {
+        if (self.layoutMode == LCATLayoutModeAnimeCard) {
+            self.layoutMode = LCATLayoutModeDesktopGrid;
+        }
+        self.iconBorderEnabled = NO;
+        self.iconGlowEnabled = NO;
+        self.autoGameAccentColor = NO;
+        self.autoSwitchThemePerGame = NO;
+        self.liquidGlassEnabled = NO;
+        self.preferNativeLiquidGlass = NO;
+        self.glassIntensity = 0.35;
+        self.navBarStyle = LCATNavBarStyleFloatingPill;
+        self.buttonStyle = LCATButtonStyleMinimal;
+        self.popupStyle = LCATPopupStyleCleanLight;
+        self.backgroundBlur = 0.0;
+        self.backgroundOpacity = MIN(self.backgroundOpacity, 0.88);
+        self.parallaxEnabled = NO;
+        self.particlesEnabled = NO;
+        self.particleType = LCATParticleTypeNone;
+        self.animCardScaleEnabled = NO;
+        self.animIconBounceEnabled = NO;
+        self.animBgCrossfadeEnabled = NO;
+        self.animLaunchFlashEnabled = NO;
+        self.animMenuGlassEnabled = NO;
+        self.animButtonGlowEnabled = NO;
+        self.mascotEnabled = NO;
+        self.mascotBreathingEnabled = NO;
+        self.ranaDecorationsEnabled = NO;
+        self.showMiniBGMController = NO;
+        NSData *migrated = [NSJSONSerialization dataWithJSONObject:[self serializedDictionary]
+                                                           options:NSJSONWritingPrettyPrinted
+                                                             error:nil];
+        if (migrated) {
+            [migrated writeToFile:[self settingsFilePath] atomically:YES];
+        }
+    }
 }
 
 - (NSDictionary *)serializedDictionary {
@@ -544,7 +582,7 @@ static CGFloat LCATOptFloat(NSDictionary *d, NSString *k, CGFloat def, CGFloat l
     d[@"showStatusPill"] = @(self.showStatusPill);
     d[@"autoGameAccentColor"] = @(self.autoGameAccentColor);
     d[@"openDetailOnTap"] = @(self.openDetailOnTap);
-    d[@"configRevision"] = @2;
+    d[@"configRevision"] = @3;
     d[@"gameControllerEnabled"] = @(self.gameControllerEnabled);
     d[@"showMiniBGMController"] = @(self.showMiniBGMController);
     return d;
@@ -574,11 +612,9 @@ static CGFloat LCATOptFloat(NSDictionary *d, NSString *k, CGFloat def, CGFloat l
     self.customPrimaryColorHex = nil;
     self.customTextColorHex = nil;
     self.customCardBorderColorHex = nil;
-    self.navBarStyle = p.defaultNavStyle;
-    self.buttonStyle = p.defaultButtonStyle;
-    self.popupStyle = p.defaultPopupStyle;
-    self.particleType = p.defaultParticle;
-    self.ranaDecorationsEnabled = [p.presetId isEqualToString:@"rana_matcha"];
+    if (self.particlesEnabled) {
+        self.particleType = p.defaultParticle;
+    }
     [self saveAndNotify];
 }
 

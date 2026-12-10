@@ -118,17 +118,26 @@ static const NSInteger kLCATSecondaryBackdropTag = 0x4C434154;
 
     self.gradLayer.colors = @[(id)topColor.CGColor, (id)bottomColor.CGColor];
     self.wallpaperView.image = wallpaper;
-    self.wallpaperView.alpha = wallpaper ? (effectiveDark ? MIN(0.46, MAX(0.20, s.backgroundOpacity * 0.44))
-                                                          : MIN(0.42, MAX(0.18, s.backgroundOpacity * 0.40))) : 0.0;
+    self.wallpaperView.alpha = wallpaper ? (effectiveDark ? MIN(0.32, MAX(0.14, s.backgroundOpacity * 0.30))
+                                                          : MIN(0.28, MAX(0.12, s.backgroundOpacity * 0.26))) : 0.0;
 
-    if (!self.blurInitialized || self.lastBlurWasDark != effectiveDark) {
-        self.blurInitialized = YES;
-        self.lastBlurWasDark = effectiveDark;
-        UIBlurEffectStyle style = effectiveDark ? UIBlurEffectStyleSystemUltraThinMaterialDark : UIBlurEffectStyleSystemUltraThinMaterialLight;
-        self.frostBlurView.effect = [UIBlurEffect effectWithStyle:style];
+    BOOL useFrostBlur = (wallpaper != nil && s.liquidGlassEnabled && s.backgroundBlur > 0.05 && !s.ultraMinimalMode && !s.lowPowerMode);
+    if (useFrostBlur) {
+        if (!self.blurInitialized || self.lastBlurWasDark != effectiveDark) {
+            self.blurInitialized = YES;
+            self.lastBlurWasDark = effectiveDark;
+            UIBlurEffectStyle style = effectiveDark ? UIBlurEffectStyleSystemUltraThinMaterialDark : UIBlurEffectStyleSystemUltraThinMaterialLight;
+            self.frostBlurView.effect = [UIBlurEffect effectWithStyle:style];
+        }
+        self.frostBlurView.alpha = MIN(0.55, MAX(0.18, s.backgroundBlur * 0.55));
+        self.frostBlurView.hidden = NO;
+    } else {
+        self.frostBlurView.effect = nil;
+        self.frostBlurView.alpha = 0.0;
+        self.frostBlurView.hidden = YES;
+        self.blurInitialized = NO;
     }
-    self.frostBlurView.alpha = (s.ultraMinimalMode || !wallpaper) ? 0.0 : MIN(0.70, MAX(0.22, s.backgroundBlur * 0.68));
-    self.tintVeil.backgroundColor = [topColor colorWithAlphaComponent:wallpaper ? (effectiveDark ? 0.42 : 0.36) : 0.06];
+    self.tintVeil.backgroundColor = [topColor colorWithAlphaComponent:wallpaper ? (effectiveDark ? 0.56 : 0.52) : 0.04];
 
     // Only draw extra corner emblems when there is no wallpaper (avoids doubling baked icons on Rāna wallpaper)
     if (!wallpaper && s.ranaDecorationsEnabled && !s.ultraMinimalMode) {

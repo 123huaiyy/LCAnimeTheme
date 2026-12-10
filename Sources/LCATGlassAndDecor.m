@@ -196,13 +196,9 @@ void LCATStyleButton(UIButton *button, LCATButtonStyle style, UIColor *primary, 
             [button setTitleColor:textColor forState:UIControlStateNormal];
             break;
         case LCATButtonStyleAnimeRim:
-            button.backgroundColor = isDark ? [UIColor colorWithWhite:0.06 alpha:0.58] : [UIColor colorWithWhite:1.0 alpha:0.65];
-            button.layer.borderWidth = 1.25;
-            button.layer.borderColor = [primary colorWithAlphaComponent:0.85].CGColor;
-            button.layer.shadowColor = primary.CGColor;
-            button.layer.shadowRadius = 7.0;
-            button.layer.shadowOffset = CGSizeZero;
-            button.layer.shadowOpacity = 0.28;
+            button.backgroundColor = isDark ? [UIColor colorWithWhite:0.08 alpha:0.64] : [UIColor colorWithWhite:1.0 alpha:0.72];
+            button.layer.borderWidth = 1.0;
+            button.layer.borderColor = [primary colorWithAlphaComponent:0.72].CGColor;
             button.tintColor = primary;
             [button setTitleColor:textColor forState:UIControlStateNormal];
             break;
@@ -346,18 +342,18 @@ void LCATStyleButton(UIButton *button, LCATButtonStyle style, UIColor *primary, 
         self.effectView.hidden = YES;
     }
 
-    // Translucent tint coat
-    CGFloat tintAlpha = glassEnabled ? (self.usingNativeGlass ? clampedOpacity * 0.22 : clampedOpacity * 0.42) : clampedOpacity;
+    // Translucent tint coat (clean minimalist surface when blur/glass is off)
+    CGFloat tintAlpha = glassEnabled ? (self.usingNativeGlass ? clampedOpacity * 0.22 : clampedOpacity * 0.42) : MIN(0.92, clampedOpacity);
     self.tintOverlayView.backgroundColor = [baseTint colorWithAlphaComponent:tintAlpha];
 
-    // Specular optical sheen (Liquid Glass top highlight + subtle inner depth)
-    if (glassEnabled) {
+    // Specular optical sheen only when glass shader is explicitly active
+    if (glassEnabled && clampedGlass >= 0.35) {
         self.specularRimLayer.hidden = NO;
-        CGFloat topHighlight = isDark ? 0.16 * clampedGlass : 0.45 * clampedGlass;
-        CGFloat botHighlight = isDark ? 0.03 : 0.08;
+        CGFloat topHighlight = isDark ? 0.12 * clampedGlass : 0.30 * clampedGlass;
+        CGFloat botHighlight = isDark ? 0.02 : 0.05;
         self.specularRimLayer.colors = @[
             (id)[UIColor.whiteColor colorWithAlphaComponent:topHighlight].CGColor,
-            (id)[UIColor.whiteColor colorWithAlphaComponent:0.02].CGColor,
+            (id)[UIColor.whiteColor colorWithAlphaComponent:0.01].CGColor,
             (id)[UIColor.whiteColor colorWithAlphaComponent:botHighlight].CGColor
         ];
         self.specularRimLayer.locations = @[@0.0, @0.45, @1.0];
@@ -365,10 +361,10 @@ void LCATStyleButton(UIButton *button, LCATButtonStyle style, UIColor *primary, 
         self.specularRimLayer.hidden = YES;
     }
 
-    // Crisp luminous rim border
-    UIColor *rim = borderColor ?: (isDark ? [UIColor colorWithWhite:1.0 alpha:0.24] : [UIColor colorWithWhite:1.0 alpha:0.70]);
-    self.layer.borderWidth = glassEnabled ? 1.0 : 0.75;
-    self.layer.borderColor = [rim colorWithAlphaComponent:glassEnabled ? (isDark ? 0.34 : 0.62) : 0.30].CGColor;
+    // Crisp minimalist hairline border
+    UIColor *rim = borderColor ?: (isDark ? [UIColor colorWithWhite:1.0 alpha:0.18] : [UIColor colorWithWhite:0.0 alpha:0.08]);
+    self.layer.borderWidth = glassEnabled ? 0.75 : 0.5;
+    self.layer.borderColor = [rim colorWithAlphaComponent:glassEnabled ? (isDark ? 0.26 : 0.45) : (isDark ? 0.16 : 0.24)].CGColor;
 }
 
 @end

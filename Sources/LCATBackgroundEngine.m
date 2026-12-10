@@ -312,8 +312,9 @@ static UIImage *LCATCreateParticleSprite(LCATParticleType type, UIColor *primary
         _imageView.clipsToBounds = YES;
         [_mediaTransformContainer addSubview:_imageView];
 
-        _blurEffectView = [[UIVisualEffectView alloc] initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterial]];
+        _blurEffectView = [[UIVisualEffectView alloc] initWithEffect:nil];
         _blurEffectView.alpha = 0.0;
+        _blurEffectView.hidden = YES;
         [self addSubview:_blurEffectView];
 
         _brightnessOverlayView = [UIView new];
@@ -321,9 +322,11 @@ static UIImage *LCATCreateParticleSprite(LCATParticleType type, UIColor *primary
         [self addSubview:_brightnessOverlayView];
 
         _particleEmitter = [CAEmitterLayer layer];
+        _particleEmitter.hidden = YES;
         [self.layer addSublayer:_particleEmitter];
 
         _decorOverlay = [LCATDecorOverlayView new];
+        _decorOverlay.hidden = YES;
         [self addSubview:_decorOverlay];
     }
     return self;
@@ -419,19 +422,38 @@ static UIImage *LCATCreateParticleSprite(LCATParticleType type, UIColor *primary
     UIColor *accent = self.temporaryAccentColor ?: [store resolvedPrimaryColor];
     self.presetGradientLayer.colors = @[(id)top.CGColor, (id)bot.CGColor];
 
-    self.ambientHaloLeft.backgroundColor = [preset.secondaryColor colorWithAlphaComponent:preset.isDark ? 0.14 : 0.18].CGColor;
-    self.ambientHaloRight.backgroundColor = [accent colorWithAlphaComponent:preset.isDark ? 0.14 : 0.16].CGColor;
+    // Ambient halos only when decorative mode is active; keep canvas clean and minimalist otherwise
+    BOOL showDecor = store.ranaDecorationsEnabled && !store.ultraMinimalMode;
+    self.ambientHaloLeft.hidden = !showDecor;
+    self.ambientHaloRight.hidden = !showDecor;
+    if (showDecor) {
+        self.ambientHaloLeft.backgroundColor = [preset.secondaryColor colorWithAlphaComponent:preset.isDark ? 0.12 : 0.14].CGColor;
+        self.ambientHaloRight.backgroundColor = [accent colorWithAlphaComponent:preset.isDark ? 0.12 : 0.13].CGColor;
+    }
 
-    // Blur, opacity, brightness, crop mode
-    UIBlurEffectStyle blurStyle = preset.isDark ? UIBlurEffectStyleSystemThinMaterialDark : UIBlurEffectStyleSystemThinMaterialLight;
-    self.blurEffectView.effect = [UIBlurEffect effectWithStyle:blurStyle];
-    self.blurEffectView.alpha = store.ultraMinimalMode ? 0.0 : (CGFloat)LCATClamp(store.backgroundBlur, 0.0, 1.0);
+    // Only instantiate and render UIVisualEffectView when blur > 0.01 (avoids real-time GPU Gaussian blur pass)
+    CGFloat blurAlpha = store.ultraMinimalMode ? 0.0 : (CGFloat)LCATClamp(store.backgroundBlur, 0.0, 1.0);
+    if (blurAlpha > 0.01) {
+        UIBlurEffectStyle blurStyle = preset.isDark ? UIBlurEffectStyleSystemThinMaterialDark : UIBlurEffectStyleSystemThinMaterialLight;
+        self.blurEffectView.effect = [UIBlurEffect effectWithStyle:blurStyle];
+        self.blurEffectView.alpha = blurAlpha;
+        self.blurEffectView.hidden = NO;
+    } else {
+        self.blurEffectView.effect = nil;
+        self.blurEffectView.alpha = 0.0;
+        self.blurEffectView.hidden = YES;
+    }
     self.mediaTransformContainer.alpha = (CGFloat)LCATClamp(store.backgroundOpacity, 0.0, 1.0);
 
     if (store.backgroundBrightness < -0.005) {
         self.brightnessOverlayView.backgroundColor = [UIColor colorWithWhite:0.0 alpha:fabs(store.backgroundBrightness) * 1.4];
     } else if (store.backgroundBrightness > 0.005) {
         self.brightnessOverlayView.backgroundColor = [UIColor colorWithWhite:1.0 alpha:store.backgroundBrightness * 1.2];
+    } else if ([self resolvedMediaPathForCurrentOrientation].length > 0) {
+        // Subtle readability veil over wallpaper without needing GPU blur
+        self.brightnessOverlayView.backgroundColor = preset.isDark
+            ? [UIColor colorWithWhite:0.0 alpha:0.18]
+            : [UIColor colorWithWhite:1.0 alpha:0.14];
     } else {
         self.brightnessOverlayView.backgroundColor = UIColor.clearColor;
     }
@@ -449,8 +471,10 @@ static UIImage *LCATCreateParticleSprite(LCATParticleType type, UIColor *primary
             break;
     }
 
-    [self.decorOverlay applyPreset:preset accentColor:accent ranaDecorMode:store.ranaDecorationsEnabled];
-    self.decorOverlay.hidden = store.ultraMinimalMode;
+    if (showDecor) {
+        [self.decorOverlay applyPreset:preset accentColor:accent ranaDecorMode:store.ranaDecorationsEnabled];
+    }
+    self.decorOverlay.hidden = !showDecor;
 
     [self layoutMediaTransform];
     if (!self.isSuspended) {
@@ -609,8 +633,10 @@ static UIImage *LCATCreateParticleSprite(LCATParticleType type, UIColor *primary
     if (self.isSuspended || ![store effectiveParticlesEnabled]) {
         self.particleEmitter.birthRate = 0.0;
         self.particleEmitter.emitterCells = nil;
+        self.particleEmitter.hidden = YES;
         return;
     }
+    self.particleEmitter.hidden = NO;
 
     LCATThemePreset *preset = [store activePreset];
     LCATParticleType type = store.particleType;
@@ -673,13 +699,17 @@ static UIImage *LCATCreateParticleSprite(LCATParticleType type, UIColor *primary
     if (self.motionManager.isDeviceMotionActive) return;
     if (!self.motionManager) self.motionManager = [CMMotionManager new];
     if (!self.motionManager.isDeviceMotionAvailable) return;
-    self.motionManager.deviceMotionUpdateInterval = 1.0 / 30.0;
+    self.motionManager.deviceMotionUpdateInterval = 1.0 / 15.0;
     __weak typeof(self) weakSelf = self;
     [self.motionManager startDeviceMotionUpdatesToQueue:NSOperationQueue.mainQueue withHandler:^(CMDeviceMotion *motion, NSError *error) {
         __strong typeof(weakSelf) strongSelf = weakSelf;
         if (!strongSelf || strongSelf.isSuspended || !motion) return;
-        CGFloat dx = (CGFloat)LCATClamp(motion.gravity.x * 16.0, -16.0, 16.0);
-        CGFloat dy = (CGFloat)LCATClamp((motion.gravity.y + 0.5) * 14.0, -14.0, 14.0);
+        CGFloat dx = (CGFloat)LCATClamp(motion.gravity.x * 12.0, -12.0, 12.0);
+        CGFloat dy = (CGFloat)LCATClamp((motion.gravity.y + 0.5) * 10.0, -10.0, 10.0);
+        if (fabs(dx - strongSelf.motionParallaxOffset.x) < 0.45 &&
+            fabs(dy - strongSelf.motionParallaxOffset.y) < 0.45) {
+            return;
+        }
         strongSelf.motionParallaxOffset = CGPointMake(dx, dy);
         [strongSelf layoutMediaTransform];
     }];
@@ -699,6 +729,7 @@ static UIImage *LCATCreateParticleSprite(LCATParticleType type, UIColor *primary
     self.decodeGeneration++;
     self.particleEmitter.birthRate = 0.0;
     self.particleEmitter.emitterCells = nil;
+    self.particleEmitter.hidden = YES;
     [self stopParallaxMotion];
     [self teardownVideoPlayer];
     if (purgeDecodedTextures) {

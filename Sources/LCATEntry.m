@@ -65,6 +65,10 @@ static NSHashTable<LCATLauncherViewController *> *LCATActiveLaunchers = nil;
 static CFTimeInterval LCATBootTimestamp = 0;
 static BOOL LCATMultitaskSuspended = NO;
 static CFRunLoopObserverRef LCATPreCommitObserver = NULL;
+static __weak UIViewController *LCATLastObservedLeafVC = nil;
+static BOOL LCATLastObservedBeautifyState = NO;
+static NSTimer *LCATSteadyTimer = nil;
+static NSInteger LCATSettleBurstRemaining = 0;
 
 static void LCATStopPreCommitObserverIfNeeded(void) {
     if (LCATPreCommitObserver) {
@@ -103,11 +107,26 @@ static UIViewController *LCATFindMyAppsHostController(UIViewController *vc) {
     return nil;
 }
 
-static void LCATDiscoveryTick(void) {
+static UIViewController *LCATActiveLeafController(UIViewController *vc) {
+    if (!vc) return nil;
+    if ([vc isKindOfClass:UITabBarController.class]) {
+        return LCATActiveLeafController(((UITabBarController *)vc).selectedViewController);
+    }
+    if ([vc isKindOfClass:UINavigationController.class]) {
+        return LCATActiveLeafController(((UINavigationController *)vc).topViewController);
+    }
+    if (vc.childViewControllers.count == 1) {
+        return LCATActiveLeafController(vc.childViewControllers.firstObject);
+    }
+    return vc;
+}
+
+static void LCATDiscoveryTick(BOOL forceSync) {
     if (UIApplication.sharedApplication.applicationState == UIApplicationStateBackground) return;
 
     NSHashTable<LCATLauncherViewController *> *visibleLaunchers = [NSHashTable weakObjectsHashTable];
     BOOL multitaskGuestOnScreen = NO;
+    BOOL builtInEnabled = LCATIsBuiltInThemeEnabled();
 
     for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
         if (![scene isKindOfClass:UIWindowScene.class]) continue;
@@ -119,14 +138,19 @@ static void LCATDiscoveryTick(void) {
                 multitaskGuestOnScreen = YES;
             }
             UIViewController *host = LCATFindMyAppsHostController(window.rootViewController);
-            // Beautify secondary pages (Sources, Tweaks, Settings & pushed detail views)
-            [[LCATPageBeautifier shared] refreshWindow:window skippingViewController:host];
+            UIViewController *leaf = LCATActiveLeafController(window.rootViewController);
+            if (forceSync || leaf != LCATLastObservedLeafVC || builtInEnabled != LCATLastObservedBeautifyState) {
+                LCATLastObservedLeafVC = leaf;
+                LCATLastObservedBeautifyState = builtInEnabled;
+                // Beautify secondary pages (Sources, Tweaks, Settings & pushed detail views) only when VC or state changes
+                [[LCATPageBeautifier shared] refreshWindow:window skippingViewController:host];
+            }
 
             if (LCATIsBuiltInHostManaged()) {
                 // LiveContainer Ultimate-ThemeMod natively embeds LCATLauncherViewController on Frame 0
                 // inside LCAppListView (zero vanilla flash). Never mount a duplicate overlay.
                 LCATLauncherViewController *nativeLauncher = LCATFindExistingLauncher(window.rootViewController);
-                if (nativeLauncher && LCATIsBuiltInThemeEnabled()) {
+                if (nativeLauncher && builtInEnabled) {
                     [LCATActiveLaunchers addObject:nativeLauncher];
                     [visibleLaunchers addObject:nativeLauncher];
                 }
@@ -199,8 +223,10 @@ static void LCATDiscoveryTick(void) {
                 vc.wasAway = NO;
                 [vc refreshApps];
                 if (!LCATMultitaskSuspended) [vc resumeForForeground];
+                [vc syncWithHostNavigationGeometry];
+            } else if (forceSync) {
+                [vc syncWithHostNavigationGeometry];
             }
-            [vc syncWithHostNavigationGeometry];
         } else {
             if (!vc.wasAway) {
                 vc.wasAway = YES;
@@ -208,6 +234,30 @@ static void LCATDiscoveryTick(void) {
             }
         }
     }
+}
+
+static void LCATScheduleSettleBurst(void) {
+    LCATSettleBurstRemaining = 4;
+    if (LCATSteadyTimer && LCATSteadyTimer.timeInterval <= 0.20) return;
+    [LCATSteadyTimer invalidate];
+    LCATSteadyTimer = [NSTimer scheduledTimerWithTimeInterval:0.18 repeats:YES block:^(NSTimer *t) {
+        if (UIApplication.sharedApplication.applicationState == UIApplicationStateBackground) {
+            [t invalidate];
+            LCATSteadyTimer = nil;
+            return;
+        }
+        LCATDiscoveryTick(YES);
+        LCATSettleBurstRemaining--;
+        if (LCATSettleBurstRemaining <= 0) {
+            [t invalidate];
+            // Transition to low-power 0.5s guard timer with coalescing tolerance; idle ticks skip heavy tree walks
+            LCATSteadyTimer = [NSTimer scheduledTimerWithTimeInterval:0.5 repeats:YES block:^(NSTimer *idleTimer) {
+                LCATDiscoveryTick(NO);
+            }];
+            LCATSteadyTimer.tolerance = 0.2;
+        }
+    }];
+    LCATSteadyTimer.tolerance = 0.05;
 }
 
 static void LCATPrewarmColdLaunchMedia(void) {
@@ -274,7 +324,7 @@ static void LCAnimeThemeInitialize(void) {
                 true,
                 0,
                 ^(CFRunLoopObserverRef observer, CFRunLoopActivity activity) {
-                    LCATDiscoveryTick();
+                    LCATDiscoveryTick(YES);
                     if (LCATActiveLaunchers.count > 0 || (CFAbsoluteTimeGetCurrent() - LCATBootTimestamp) > 2.5) {
                         LCATStopPreCommitObserverIfNeeded();
                     }
@@ -283,24 +333,22 @@ static void LCAnimeThemeInitialize(void) {
                 CFRunLoopAddObserver(CFRunLoopGetMain(), LCATPreCommitObserver, kCFRunLoopCommonModes);
             }
 
-            // Steady lightweight discovery timer (0.12s) for tab switches & pushed pages
-            NSTimer *steady = [NSTimer scheduledTimerWithTimeInterval:0.12 repeats:YES block:^(NSTimer *t) {
-                LCATDiscoveryTick();
-            }];
-            steady.tolerance = 0.04;
-
-            LCATDiscoveryTick();
+            LCATDiscoveryTick(YES);
+            LCATScheduleSettleBurst();
 
             NSNotificationCenter *nc = NSNotificationCenter.defaultCenter;
             // Synchronous Frame-0 window visibility hooks
             [nc addObserverForName:UIWindowDidBecomeVisibleNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
-                LCATDiscoveryTick();
+                LCATDiscoveryTick(YES);
+                LCATScheduleSettleBurst();
             }];
             [nc addObserverForName:UIWindowDidBecomeKeyNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
-                LCATDiscoveryTick();
+                LCATDiscoveryTick(YES);
+                LCATScheduleSettleBurst();
             }];
             [nc addObserverForName:UISceneDidActivateNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
-                LCATDiscoveryTick();
+                LCATDiscoveryTick(YES);
+                LCATScheduleSettleBurst();
             }];
             [nc addObserverForName:UIApplicationWillResignActiveNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
                 for (LCATLauncherViewController *vc in LCATActiveLaunchers) {
@@ -308,16 +356,17 @@ static void LCAnimeThemeInitialize(void) {
                 }
             }];
             [nc addObserverForName:UIApplicationDidEnterBackgroundNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
-                // Stop all animations, particles, video, gyro & BGM cleanly, but keep static wallpaper/mascot
-                // rendered so iOS App Switcher snapshots preserve Kaname Rāna. Full texture purge still runs
-                // immediately on game launch, multitask guest entry, and system memory warnings!
+                // Stop timers & all animations, particles, video, gyro & BGM cleanly on background.
+                [LCATSteadyTimer invalidate];
+                LCATSteadyTimer = nil;
                 for (LCATLauncherViewController *vc in LCATActiveLaunchers) {
                     [vc suspendForBackgroundOrMultitask:NO];
                 }
                 [[LCATPageBeautifier shared] suspendAndPurgeTextures:NO];
             }];
             [nc addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
-                LCATDiscoveryTick();
+                LCATDiscoveryTick(YES);
+                LCATScheduleSettleBurst();
                 if (!LCATMultitaskSuspended) {
                     [[LCATPageBeautifier shared] resumeIfNeeded];
                     for (LCATLauncherViewController *vc in LCATActiveLaunchers) {
@@ -342,7 +391,8 @@ static void LCAnimeThemeInitialize(void) {
             }];
             [nc addObserverForName:@"LCUltimateBuiltInThemeModeDidChange" object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
                 [[LCATPageBeautifier shared] reloadAllActiveBackdrops];
-                LCATDiscoveryTick();
+                LCATDiscoveryTick(YES);
+                LCATScheduleSettleBurst();
             }];
         });
     }
