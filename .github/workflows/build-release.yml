@@ -48,30 +48,17 @@ jobs:
         run: |
           set -euo pipefail
           TAG="${GITHUB_REF_NAME}"
-          cat > dist/release_notes.md <<EOF
-          ## LCAnimeTheme ${TAG}（要乐奈 · 抹茶野猫液态玻璃版）
+          {
+            printf '## LCAnimeTheme %s\n\n' "$TAG"
+            cat <<'EOF'
+          ### 修复
+          - 修复搜索时先收起输入法再关闭搜索，导致顶部 `App` / 搜索栏、分类栏与图标列表布局错位重叠的问题。
+          - 修复后台/高刷常驻轮询与默认全屏实时模糊导致的发热与掉电问题（后台停用定时器，默认改为低负载静态外观与按需渲染）。
 
-          LiveContainer 二次元液态玻璃全局美化模块（独立 \`.dylib\`，无需修改 IPA）。
-
-          ### 本次更新内容 (${TAG} · 全界面实时 JIT 开关 + LiveContainer 内存实时同步)
-          - **修复切回原版才能生效的底层根因（LiveContainer 内存态实时同步）**：
-            - 此前仅写盘 \`LCAppInfo.plist\` 时，LiveContainer 内存中缓存的 \`LCAppInfo\` 仍保留旧值，且点击启动后会被 \`lastLaunched\` 的 \`[appInfo save]\` 写回覆盖；现新增 Host-only 轻量 \`LCAppInfo\` 弱引用追踪，在美化界面切换默认 JIT、模块文件夹或 JIT 脚本时，**立即同步更新 LiveContainer 内存对象与磁盘配置**，点完即可直接启动游戏，无需切回原版或重启
-          - **4 处随手开关 JIT，彻底告别来回切换原版**：
-            - **顶栏新增 \`⚡ JIT\` 快捷管理面板**：一键查看全部应用 JIT 状态、按「全部 / 已开 JIT / 未开 JIT」筛选或搜索，直接拨动开关立即生效，支持一键全部关闭，点击行还可直接配置 JIT 脚本与模块文件夹
-            - **长按菜单置顶开关**：将「开启/关闭默认 JIT」提升至长按菜单第一分组（与「立即启动」并列），带勾选状态实时同步，并在下方新增「JIT 脚本」子菜单（\`默认\` / \`universal.js\` / \`legacy.js\` / 导入 \`.js\`）
-            - **游戏详情页新增「默认启用 JIT 启动」开关卡片**：直接拨动开关 + 快捷选择 JIT 脚本与模块文件夹
-            - **游戏专属外观页同步加入「默认以 JIT 启动」独立开关**
-          - **延续 v1.3.3–v1.3.4 全部特性**：第 0 帧直出消除冷启动原版闪烁、切后台多任务卡片完整保留要乐奈、4 列原生 iOS 网格与全页无遮挡液态玻璃美化。
-
-          ### 延续 v1.3.2 全部特性与稳定性修复
-          - 切后台多任务卡片完整保留要乐奈壁纸与看板娘，启动游戏前/多任务运行游戏/内存警告仍 100% 彻底释放纹理缓存
-          - 简洁 4 列原生 iOS 网格、原生 \`UIContextMenu\` 图标浮起液态玻璃菜单、顶栏下拉 \`UIMenu\`、SpringBoard 抖动编辑模式与原生 Drag & Drop 排序、顶部轻提示（Toast）与 \`UICollectionView.backgroundView\` 无遮挡次级页面美化
-
-          ### 包含文件
-          - \`LCAnimeTheme.dylib\`：iOS arm64 独立动态库（零警告编译 + Mach-O 严格校验 + 宿主侧安全单元测试）
-          - \`KanameRana_Default.lctheme\`：要乐奈（Kaname Rāna）默认主题包（拼接壁纸 + 透明 Q 版看板娘 + 水晶小图标）
-          - \`SHA256SUMS.txt\`：SHA-256 校验和
+          ### 调整与新增
+          - 界面改为偏简约的桌面网格布局，收紧顶栏和分类栏高度，减少多余阴影与装饰特效（需要特效可在主题设置里手动开启）。
           EOF
+          } > dist/release_notes.md
 
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" \

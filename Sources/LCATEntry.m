@@ -224,7 +224,7 @@ static void LCATDiscoveryTick(BOOL forceSync) {
                 [vc refreshApps];
                 if (!LCATMultitaskSuspended) [vc resumeForForeground];
                 [vc syncWithHostNavigationGeometry];
-            } else if (forceSync) {
+            } else {
                 [vc syncWithHostNavigationGeometry];
             }
         } else {

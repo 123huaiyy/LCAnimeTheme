@@ -123,7 +123,9 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
 @property (nonatomic) BOOL hiddenUnlocked;
 @property (nonatomic) BOOL jiggleEditMode;
 @property (nonatomic) BOOL hadNativeTopSearch;
+@property (nonatomic) BOOL lastHostSearchActive;
 @property (nonatomic) BOOL lastDarkModeIconEnabled;
+@property (nonatomic) NSUInteger geometrySyncToken;
 @property (nonatomic) CGFloat lastNativeSearchMaxY;
 @property (nonatomic) CGFloat lastTopInset;
 @property (nonatomic) UIEdgeInsets lastSafeInsets;
@@ -131,8 +133,7 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
 
 @property (nonatomic, strong, nullable) LCATAppEntry *pendingQuickIconEntry;
 @property (nonatomic, strong, nullable) LCATAppEntry *pendingJITScriptEntry;
-@property (nonatomic, strong, nullable) id nativeSearchObserver;
-@property (nonatomic, strong, nullable) id nativeSearchEndObserver;
+@property (nonatomic, strong) NSMutableArray<id> *notificationTokens;
 @end
 
 @implementation LCATLauncherViewController
@@ -227,6 +228,8 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
 
     // Category Filter Pill Strip
     self.categoryScrollView = [UIScrollView new];
+    self.categoryScrollView.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
+    self.categoryScrollView.clipsToBounds = YES;
     self.categoryScrollView.showsHorizontalScrollIndicator = NO;
     self.categoryScrollView.alwaysBounceHorizontal = YES;
     self.categoryScrollView.backgroundColor = UIColor.clearColor;
@@ -249,6 +252,8 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
     // Collection View
     UICollectionViewFlowLayout *layout = [UICollectionViewFlowLayout new];
     self.collectionView = [[UICollectionView alloc] initWithFrame:CGRectZero collectionViewLayout:layout];
+    self.collectionView.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
+    self.collectionView.clipsToBounds = YES;
     self.collectionView.backgroundColor = UIColor.clearColor;
     self.collectionView.alwaysBounceVertical = YES;
     self.collectionView.showsHorizontalScrollIndicator = NO;
@@ -360,21 +365,26 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
     [nc addObserver:self selector:@selector(onGameConfigsChanged) name:LCATGameConfigsDidChangeNotification object:nil];
     [nc addObserver:self selector:@selector(onPrepareForGameLaunch) name:LCATPrepareForGameLaunchNotification object:nil];
     __weak typeof(self) weakSelf = self;
-    self.nativeSearchObserver = [nc addObserverForName:UITextFieldTextDidChangeNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
+    self.notificationTokens = [NSMutableArray array];
+    [self.notificationTokens addObject:[nc addObserverForName:UITextFieldTextDidBeginEditingNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
+        [weakSelf scheduleNavigationGeometrySettlePass];
+    }]];
+    [self.notificationTokens addObject:[nc addObserverForName:UITextFieldTextDidChangeNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
         [weakSelf mirrorNativeSearchText:note.object];
-    }];
-    self.nativeSearchEndObserver = [nc addObserverForName:UITextFieldTextDidEndEditingNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
+    }]];
+    [self.notificationTokens addObject:[nc addObserverForName:UITextFieldTextDidEndEditingNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
         [weakSelf mirrorNativeSearchText:note.object];
-        [weakSelf.view setNeedsLayout];
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.12 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-            [weakSelf mirrorNativeSearchText:note.object];
-            [weakSelf.view setNeedsLayout];
-        });
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.40 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-            [weakSelf mirrorNativeSearchText:note.object];
-            [weakSelf.view setNeedsLayout];
-        });
-    }];
+        [weakSelf scheduleNavigationGeometrySettlePass];
+    }]];
+    [self.notificationTokens addObject:[nc addObserverForName:UIKeyboardWillShowNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
+        [weakSelf scheduleNavigationGeometrySettlePass];
+    }]];
+    [self.notificationTokens addObject:[nc addObserverForName:UIKeyboardWillHideNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
+        [weakSelf scheduleNavigationGeometrySettlePass];
+    }]];
+    [self.notificationTokens addObject:[nc addObserverForName:UIKeyboardDidHideNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
+        [weakSelf scheduleNavigationGeometrySettlePass];
+    }]];
 
     [self applyThemeAndSettings];
     [self refreshApps];
@@ -382,8 +392,15 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
 
 - (void)dealloc {
     [NSNotificationCenter.defaultCenter removeObserver:self];
-    if (self.nativeSearchObserver) [NSNotificationCenter.defaultCenter removeObserver:self.nativeSearchObserver];
-    if (self.nativeSearchEndObserver) [NSNotificationCenter.defaultCenter removeObserver:self.nativeSearchEndObserver];
+    for (id tok in self.notificationTokens) {
+        [NSNotificationCenter.defaultCenter removeObserver:tok];
+    }
+    [self.notificationTokens removeAllObjects];
+}
+
+- (void)viewSafeAreaInsetsDidChange {
+    [super viewSafeAreaInsetsDidChange];
+    [self scheduleNavigationGeometrySettlePass];
 }
 
 - (void)viewWillAppear:(BOOL)animated {
@@ -449,14 +466,45 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
     return result;
 }
 
+- (nullable UISearchController *)activeHostSearchController {
+    UISearchController *sc = self.navigationItem.searchController
+        ?: self.parentViewController.navigationItem.searchController
+        ?: self.navigationController.topViewController.navigationItem.searchController;
+    return [sc isKindOfClass:UISearchController.class] ? sc : nil;
+}
+
+- (void)scheduleNavigationGeometrySettlePass {
+    self.geometrySyncToken++;
+    NSUInteger token = self.geometrySyncToken;
+    [self syncWithHostNavigationGeometry];
+    [self.view setNeedsLayout];
+
+    const NSTimeInterval delays[] = { 0.12, 0.32, 0.55 };
+    __weak typeof(self) weakSelf = self;
+    for (size_t i = 0; i < sizeof(delays) / sizeof(delays[0]); i++) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delays[i] * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            __strong typeof(weakSelf) strongSelf = weakSelf;
+            if (!strongSelf || strongSelf.geometrySyncToken != token) return;
+            [strongSelf syncWithHostNavigationGeometry];
+            [strongSelf.view setNeedsLayout];
+        });
+    }
+}
+
 - (void)syncWithHostNavigationGeometry {
     CGFloat top = [self hostTopInset];
     UIEdgeInsets safe = self.view.safeAreaInsets;
     CGRect ns = [self nativeTopSearchFrame];
     BOOL hasNativeSearch = !CGRectIsEmpty(ns);
     CGFloat nsMaxY = hasNativeSearch ? CGRectGetMaxY(ns) : 0.0;
+    UISearchController *hostSC = [self activeHostSearchController];
+    BOOL hostSearchActive = hostSC ? hostSC.isActive : NO;
     BOOL headerOutOfBounds = (self.view.bounds.size.height > 200.0 &&
                               CGRectGetMinY(self.headerGlassBar.frame) > self.view.bounds.size.height * 0.40);
+    if (hostSearchActive != self.lastHostSearchActive) {
+        self.lastHostSearchActive = hostSearchActive;
+        [self scheduleNavigationGeometrySettlePass];
+    }
     if (headerOutOfBounds ||
         fabs(top - self.lastTopInset) > 0.5 ||
         !UIEdgeInsetsEqualToEdgeInsets(safe, self.lastSafeInsets) ||
@@ -474,6 +522,9 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
     if (self.searchGlassWrap.hidden && self.view.window) {
         UITextField *nativeTF = LCATFindNativeSearchTextField(self.view.window.rootViewController.view, self.view);
         NSString *nativeTxt = nativeTF ? (nativeTF.text ?: @"") : @"";
+        if (!hostSearchActive && hostSC && hostSC.searchBar.text.length == 0) {
+            nativeTxt = @"";
+        }
         NSString *curTxt = self.searchBar.text ?: @"";
         if (![curTxt isEqualToString:nativeTxt]) {
             self.searchBar.text = nativeTxt;
@@ -510,13 +561,13 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
         }
     }
     CGFloat toolbarBottom = MAX(winSafeTop + 48.0, navBarY + 50.0);
-    CGFloat top = [self hostTopInset];
+    CGFloat hostTop = [self hostTopInset];
+    CGFloat top = toolbarBottom + (s.navBarStyle == LCATNavBarStyleCompact ? 4.0 : 10.0);
+    if (hostTop > winSafeTop + 10.0) {
+        top = MAX(top, hostTop + 4.0);
+    }
     if (hasNativeTopSearch) {
-        top = MAX(toolbarBottom + 4.0, CGRectGetMaxY(nativeSearch) + 4.0);
-    } else if (s.navBarStyle == LCATNavBarStyleCompact) {
-        top = toolbarBottom + 4.0;
-    } else {
-        top = toolbarBottom + 10.0;
+        top = MAX(top, CGRectGetMaxY(nativeSearch) + 4.0);
     }
     // Hard safety guard: never allow transient iOS 26/27 UISearchController overlays or bottom-docked bars to push launcher content off-screen
     CGFloat maxAllowedTop = MIN(h * 0.34, winSafeTop + 175.0);
@@ -525,7 +576,7 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
         top = MIN(maxAllowedTop, toolbarBottom + 10.0);
     }
 
-    self.lastTopInset = [self hostTopInset];
+    self.lastTopInset = hostTop;
     self.lastSafeInsets = safe;
     self.hadNativeTopSearch = hasNativeTopSearch;
     self.lastNativeSearchMaxY = hasNativeTopSearch ? CGRectGetMaxY(nativeSearch) : 0.0;

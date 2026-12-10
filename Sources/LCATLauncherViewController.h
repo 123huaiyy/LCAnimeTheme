@@ -10,6 +10,7 @@ NS_ASSUME_NONNULL_BEGIN
 
 - (CGFloat)hostTopInset;
 - (void)syncWithHostNavigationGeometry;
+- (void)scheduleNavigationGeometrySettlePass;
 - (void)refreshApps;
 
 // Performance & lifecycle guards
