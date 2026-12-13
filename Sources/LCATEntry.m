@@ -126,7 +126,9 @@ static void LCATDiscoveryTick(BOOL forceSync) {
 
     NSHashTable<LCATLauncherViewController *> *visibleLaunchers = [NSHashTable weakObjectsHashTable];
     BOOL multitaskGuestOnScreen = NO;
+    BOOL builtInManaged = LCATIsBuiltInHostManaged();
     BOOL builtInEnabled = LCATIsBuiltInThemeEnabled();
+    BOOL checkMultitask = (!builtInManaged || builtInEnabled || LCATActiveLaunchers.count > 0);
 
     for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
         if (![scene isKindOfClass:UIWindowScene.class]) continue;
@@ -134,22 +136,25 @@ static void LCATDiscoveryTick(BOOL forceSync) {
         UIWindowScene *ws = (UIWindowScene *)scene;
         for (UIWindow *window in ws.windows) {
             if (window.hidden || window.alpha < 0.01 || window.windowLevel != UIWindowLevelNormal) continue;
-            if ([LCATHostBridge isMultitaskGuestVisibleInWindow:window]) {
+            if (checkMultitask && [LCATHostBridge isMultitaskGuestVisibleInWindow:window]) {
                 multitaskGuestOnScreen = YES;
             }
-            UIViewController *host = LCATFindMyAppsHostController(window.rootViewController);
             UIViewController *leaf = LCATActiveLeafController(window.rootViewController);
-            if (forceSync || leaf != LCATLastObservedLeafVC || builtInEnabled != LCATLastObservedBeautifyState) {
+            BOOL needsBeautifyRefresh = (forceSync || leaf != LCATLastObservedLeafVC || builtInEnabled != LCATLastObservedBeautifyState);
+            UIViewController *host = (!builtInManaged || needsBeautifyRefresh)
+                ? LCATFindMyAppsHostController(window.rootViewController)
+                : nil;
+            if (needsBeautifyRefresh) {
                 LCATLastObservedLeafVC = leaf;
                 LCATLastObservedBeautifyState = builtInEnabled;
                 // Beautify secondary pages (Sources, Tweaks, Settings & pushed detail views) only when VC or state changes
                 [[LCATPageBeautifier shared] refreshWindow:window skippingViewController:host];
             }
 
-            if (LCATIsBuiltInHostManaged()) {
+            if (builtInManaged) {
                 // LiveContainer Ultimate-ThemeMod natively embeds LCATLauncherViewController on Frame 0
                 // inside LCAppListView (zero vanilla flash). Never mount a duplicate overlay.
-                LCATLauncherViewController *nativeLauncher = LCATFindExistingLauncher(window.rootViewController);
+                LCATLauncherViewController *nativeLauncher = builtInEnabled ? LCATFindExistingLauncher(window.rootViewController) : nil;
                 if (nativeLauncher && builtInEnabled) {
                     [LCATActiveLaunchers addObject:nativeLauncher];
                     [visibleLaunchers addObject:nativeLauncher];
@@ -250,11 +255,15 @@ static void LCATScheduleSettleBurst(void) {
         LCATSettleBurstRemaining--;
         if (LCATSettleBurstRemaining <= 0) {
             [t invalidate];
-            // Transition to low-power 0.5s guard timer with coalescing tolerance; idle ticks skip heavy tree walks
-            LCATSteadyTimer = [NSTimer scheduledTimerWithTimeInterval:0.5 repeats:YES block:^(NSTimer *idleTimer) {
+            LCATSteadyTimer = nil;
+            if (LCATIsBuiltInHostManaged() && !LCATIsBuiltInThemeEnabled() && LCATActiveLaunchers.count == 0) {
+                return;
+            }
+            // Transition to low-power 1.2s guard timer with coalescing tolerance; idle ticks skip heavy tree walks
+            LCATSteadyTimer = [NSTimer scheduledTimerWithTimeInterval:1.2 repeats:YES block:^(NSTimer *idleTimer) {
                 LCATDiscoveryTick(NO);
             }];
-            LCATSteadyTimer.tolerance = 0.2;
+            LCATSteadyTimer.tolerance = 0.4;
         }
     }];
     LCATSteadyTimer.tolerance = 0.05;
