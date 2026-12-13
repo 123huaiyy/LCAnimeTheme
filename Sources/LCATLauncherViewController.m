@@ -386,6 +386,9 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
         [weakSelf scheduleNavigationGeometrySettlePass];
     }]];
 
+    if ([LCATHostBridge hasBuiltInThemeHostBridge]) {
+        self.hiddenUnlocked = [LCATHostBridge isHostHiddenAppUnlocked];
+    }
     [self applyThemeAndSettings];
     [self refreshApps];
 }
@@ -405,9 +408,16 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
 
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
+    BOOL returning = self.wasAway;
     self.wasAway = NO;
+    if ([LCATHostBridge hasBuiltInThemeHostBridge]) {
+        self.hiddenUnlocked = [LCATHostBridge isHostHiddenAppUnlocked];
+    }
     [self syncWithHostNavigationGeometry];
     [self resumeForForeground];
+    if (returning) {
+        [self refreshApps];
+    }
 }
 
 - (void)viewDidAppear:(BOOL)animated {
@@ -1301,6 +1311,13 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
 - (void)launchEntryWithOptionalFlash:(LCATAppEntry *)entry
                        containerUUID:(nullable NSString *)containerUUID
                             forceJIT:(nullable NSNumber *)forceJIT {
+    [self launchEntryWithOptionalFlash:entry containerUUID:containerUUID multitask:nil forceJIT:forceJIT];
+}
+
+- (void)launchEntryWithOptionalFlash:(LCATAppEntry *)entry
+                       containerUUID:(nullable NSString *)containerUUID
+                           multitask:(nullable NSNumber *)multitask
+                            forceJIT:(nullable NSNumber *)forceJIT {
     [self.view endEditing:YES];
     LCATHapticImpact(UIImpactFeedbackStyleMedium, 0.72);
     [[LCATSettingsStore shared] recordLaunchForStorageKey:entry.storageKey];
@@ -1317,7 +1334,7 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
 
     // Immediate launch (LCATHostBridge posts LCATPrepareForGameLaunchNotification before openURL!)
     __weak typeof(self) weakSelf = self;
-    [LCATHostBridge launchEntry:entry containerUUID:containerUUID forceJIT:forceJIT completion:^(BOOL accepted, NSString * _Nullable errorMessage) {
+    [LCATHostBridge launchEntry:entry containerUUID:containerUUID multitask:multitask forceJIT:forceJIT completion:^(BOOL accepted, NSString * _Nullable errorMessage) {
         if (!accepted && errorMessage.length) {
             [weakSelf resumeForForeground];
             [weakSelf showAlertTitle:@"无法启动" message:errorMessage];
@@ -1855,15 +1872,148 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
     LCATSettingsStore *s = [LCATSettingsStore shared];
     LCATGameCustomConfig *cfg = [s gameConfigForStorageKey:entry.storageKey];
     NSString *title = cfg.customDisplayName.length ? cfg.customDisplayName : entry.originalName;
+    NSString *activeContainer = [LCATHostBridge activeContainerFolderForEntry:entry];
     __weak typeof(self) weakSelf = self;
+    NSMutableArray<UIMenuElement *> *rootSections = [NSMutableArray array];
 
-    // Group 1: Quick Launch, Persistent JIT Toggle & Detail Sheet
-    UIAction *launchAct = [UIAction actionWithTitle:@"立即启动"
-                                              image:[UIImage systemImageNamed:@"play.fill"]
+    // Section 0 (Original LC): Containers Picker (inline single selection)
+    if (entry.containers.count > 1) {
+        NSMutableArray<UIAction *> *containerActions = [NSMutableArray array];
+        for (NSDictionary *c in entry.containers) {
+            if (![c isKindOfClass:NSDictionary.class]) continue;
+            NSString *cname = [c[@"name"] isKindOfClass:NSString.class] ? c[@"name"] : @"容器";
+            NSString *folder = [c[@"folderName"] isKindOfClass:NSString.class] ? c[@"folderName"] : nil;
+            if (folder.length == 0) continue;
+            UIAction *ca = [UIAction actionWithTitle:cname
+                                               image:nil
+                                          identifier:nil
+                                             handler:^(UIAction *a) {
+                if ([LCATHostBridge selectContainerFolder:folder forEntry:entry]) {
+                    LCATHapticSelection();
+                    [weakSelf refreshApps];
+                    [LCATToastBannerView showInView:weakSelf.view
+                                         symbolName:@"shippingbox.fill"
+                                            message:[NSString stringWithFormat:@"已切换「%@」默认容器为「%@」", title, cname]];
+                }
+            }];
+            ca.state = [folder isEqualToString:activeContainer] ? UIMenuElementStateOn : UIMenuElementStateOff;
+            [containerActions addObject:ca];
+        }
+        if (containerActions.count > 1) {
+            [rootSections addObject:[UIMenu menuWithTitle:[LCATHostBridge localizedHostStringForKey:@"Containers" fallback:@"Containers"]
+                                                      image:nil
+                                                 identifier:nil
+                                                    options:UIMenuOptionsDisplayInline
+                                                   children:containerActions]];
+        }
+    }
+
+    // Section 1 (Original LC): Open Data Folder, Multitask/Run Toggle, Add to Home Screen, Settings, Uninstall
+    NSMutableArray<UIMenuElement *> *nativeSectionItems = [NSMutableArray array];
+    if (!entry.isShared && activeContainer.length > 0) {
+        [nativeSectionItems addObject:[UIAction actionWithTitle:[LCATHostBridge localizedHostStringForKey:@"lc.appBanner.openDataFolder" fallback:@"打开数据文件夹"]
+                                                          image:[UIImage systemImageNamed:@"folder"]
+                                                     identifier:nil
+                                                        handler:^(UIAction *a) {
+            [weakSelf performOpenDataFolderForEntry:entry containerUUID:activeContainer];
+        }]];
+    }
+
+    if (@available(iOS 16.0, *)) {
+        BOOL shouldMultitask = [LCATHostBridge shouldLaunchInMultitaskForEntry:entry];
+        NSString *multitaskTitle = shouldMultitask
+            ? [LCATHostBridge localizedHostStringForKey:@"lc.appBanner.run" fallback:@"运行"]
+            : [LCATHostBridge localizedHostStringForKey:@"lc.appBanner.multitask" fallback:@"多任务"];
+        UIImage *multitaskImg = [UIImage systemImageNamed:(shouldMultitask ? @"play.fill" : @"macwindow.badge.plus")];
+        [nativeSectionItems addObject:[UIAction actionWithTitle:multitaskTitle
+                                                          image:multitaskImg
+                                                     identifier:nil
+                                                        handler:^(UIAction *a) {
+            [weakSelf launchEntryWithOptionalFlash:entry containerUUID:nil multitask:@(!shouldMultitask) forceJIT:nil];
+        }]];
+    }
+
+    UIAction *copyURL = [UIAction actionWithTitle:[LCATHostBridge localizedHostStringForKey:@"lc.appBanner.copyLaunchUrl" fallback:@"复制启动 URL"]
+                                            image:[UIImage systemImageNamed:@"link"]
+                                       identifier:nil
+                                          handler:^(UIAction *a) {
+        NSString *u = [LCATHostBridge launchURLStringForEntry:entry containerUUID:nil forceJIT:nil];
+        if (u.length) {
+            UIPasteboard.generalPasteboard.string = u;
+            [LCATToastBannerView showInView:weakSelf.view symbolName:@"link" message:@"已复制启动 URL"];
+        }
+    }];
+    UIAction *saveIconAct = [UIAction actionWithTitle:[LCATHostBridge localizedHostStringForKey:@"lc.appBanner.saveAppIcon" fallback:@"保存应用图标"]
+                                                image:[UIImage systemImageNamed:@"square.and.arrow.down"]
+                                           identifier:nil
+                                              handler:^(UIAction *a) {
+        [LCATHostBridge saveAppIconForEntry:entry fromViewController:weakSelf completionError:^(NSString * _Nullable errorMessage) {
+            if (errorMessage.length) {
+                [weakSelf showAlertTitle:@"保存应用图标失败" message:errorMessage];
+            }
+        }];
+    }];
+    UIAction *appClipAct = [UIAction actionWithTitle:[LCATHostBridge localizedHostStringForKey:@"lc.appBanner.createAppClip" fallback:@"创建应用剪辑"]
+                                               image:[UIImage systemImageNamed:@"appclip"]
+                                          identifier:nil
+                                             handler:^(UIAction *a) {
+        [LCATHostBridge createAppClipForEntry:entry containerUUID:nil fromViewController:weakSelf completionError:^(NSString * _Nullable errorMessage) {
+            if (errorMessage.length) {
+                [weakSelf showAlertTitle:@"创建应用剪辑失败" message:errorMessage];
+            }
+        }];
+    }];
+    [nativeSectionItems addObject:[UIMenu menuWithTitle:[LCATHostBridge localizedHostStringForKey:@"lc.appBanner.addToHomeScreen" fallback:@"添加到主屏幕"]
+                                                  image:[UIImage systemImageNamed:@"plus.app"]
+                                             identifier:nil
+                                                options:0
+                                               children:@[copyURL, saveIconAct, appClipAct]]];
+
+    [nativeSectionItems addObject:[UIAction actionWithTitle:[LCATHostBridge localizedHostStringForKey:@"lc.tabView.settings" fallback:@"设置"]
+                                                      image:[UIImage systemImageNamed:@"gear"]
+                                                 identifier:nil
+                                                    handler:^(UIAction *a) {
+        [LCATHostBridge openNativeAppSettingsForEntry:entry fromViewController:weakSelf fallbackHandler:^{
+            [weakSelf openGameDetailSheetForEntry:entry];
+        }];
+    }]];
+
+    if (!entry.isShared) {
+        UIAction *uninst = [UIAction actionWithTitle:[LCATHostBridge localizedHostStringForKey:@"lc.appBanner.uninstall" fallback:@"卸载"]
+                                               image:[UIImage systemImageNamed:@"trash"]
+                                          identifier:nil
+                                             handler:^(UIAction *a) {
+            [weakSelf confirmUninstallEntry:entry];
+        }];
+        uninst.attributes = UIMenuElementAttributesDestructive;
+        [nativeSectionItems addObject:uninst];
+    }
+
+    [rootSections addObject:[UIMenu menuWithTitle:entry.folderName ?: @""
+                                              image:nil
+                                         identifier:nil
+                                            options:UIMenuOptionsDisplayInline
+                                           children:nativeSectionItems]];
+
+    // Section 2 (Anime Theme Enhancements): Quick Launch, JIT Toggle/Scripts, Detail Sheet, Organize, Appearance, Tweaks, Hide
+    NSMutableArray<UIMenuElement *> *themeItems = [NSMutableArray array];
+
+    [themeItems addObject:[UIAction actionWithTitle:@"立即启动"
+                                              image:[UIImage systemImageNamed:@"play.circle"]
                                          identifier:nil
                                             handler:^(UIAction *a) {
-        [weakSelf launchEntryWithOptionalFlash:entry containerUUID:nil forceJIT:nil];
-    }];
+        [weakSelf launchEntryWithOptionalFlash:entry containerUUID:nil multitask:nil forceJIT:nil];
+    }]];
+
+    if (!entry.is32Bit) {
+        [themeItems addObject:[UIAction actionWithTitle:@"单次以 JIT 启动"
+                                                  image:[UIImage systemImageNamed:@"bolt.fill"]
+                                             identifier:nil
+                                                handler:^(UIAction *a) {
+            [weakSelf launchEntryWithOptionalFlash:entry containerUUID:nil multitask:nil forceJIT:@YES];
+        }]];
+    }
+
     NSString *jitToggleTitle = entry.is32Bit
         ? @"默认 JIT：已开启（32位必需）"
         : (entry.isJITNeeded ? @"关闭默认 JIT（当前已开）" : @"开启默认 JIT（当前已关）");
@@ -1888,38 +2038,30 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
     if (entry.is32Bit) {
         jitToggle.attributes = UIMenuElementAttributesDisabled;
     }
-    UIAction *jitAct = [UIAction actionWithTitle:@"单次以 JIT 启动"
-                                           image:[UIImage systemImageNamed:@"bolt.fill"]
-                                      identifier:nil
-                                         handler:^(UIAction *a) {
-        [weakSelf launchEntryWithOptionalFlash:entry containerUUID:nil forceJIT:@YES];
-    }];
-    UIAction *detailAct = [UIAction actionWithTitle:@"游戏详情与设置"
-                                              image:[UIImage systemImageNamed:@"info.circle"]
+    [themeItems addObject:jitToggle];
+
+    [themeItems addObject:[UIAction actionWithTitle:@"游戏详情与美化"
+                                              image:[UIImage systemImageNamed:@"sparkles.rectangle.stack"]
                                          identifier:nil
                                             handler:^(UIAction *a) {
         [weakSelf openGameDetailSheetForEntry:entry];
-    }];
-    UIMenu *launchGroup = [UIMenu menuWithTitle:@"" image:nil identifier:nil options:UIMenuOptionsDisplayInline children:@[launchAct, jitToggle, jitAct, detailAct]];
-
-    // Group 2: SpringBoard Organize + Appearance + Categories
-    NSMutableArray<UIMenuElement *> *orgItems = [NSMutableArray array];
+    }]];
 
     BOOL canEditHome = (self.searchBar.text.length == 0 && [s.selectedCategoryKey isEqualToString:@"__all__"] && [self effectiveLayoutMode] != LCATLayoutModeHorizontalCover);
     if (canEditHome) {
-        [orgItems addObject:[UIAction actionWithTitle:@"编辑主屏幕"
-                                                image:[UIImage systemImageNamed:@"apps.iphone"]
-                                           identifier:nil
-                                              handler:^(UIAction *a) {
+        [themeItems addObject:[UIAction actionWithTitle:@"编辑主屏幕"
+                                                  image:[UIImage systemImageNamed:@"apps.iphone"]
+                                             identifier:nil
+                                                handler:^(UIAction *a) {
             [weakSelf enterJiggleEditMode];
         }]];
     }
 
     NSString *pinTitle = cfg.isPinned ? @"取消置顶" : @"置顶常玩";
-    [orgItems addObject:[UIAction actionWithTitle:pinTitle
-                                            image:[UIImage systemImageNamed:cfg.isPinned ? @"pin.slash" : @"pin"]
-                                       identifier:nil
-                                          handler:^(UIAction *a) {
+    [themeItems addObject:[UIAction actionWithTitle:pinTitle
+                                              image:[UIImage systemImageNamed:cfg.isPinned ? @"pin.slash" : @"pin"]
+                                         identifier:nil
+                                            handler:^(UIAction *a) {
         LCATGameCustomConfig *fresh = [[LCATSettingsStore shared] gameConfigForStorageKey:entry.storageKey];
         fresh.isPinned = !fresh.isPinned;
         [[LCATSettingsStore shared] saveGameConfig:fresh];
@@ -1945,11 +2087,11 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
         [LCATToastBannerView showInView:weakSelf.view symbolName:@"arrow.counterclockwise" message:@"已恢复默认外观"];
     }];
     resetApp.attributes = UIMenuElementAttributesDestructive;
-    [orgItems addObject:[UIMenu menuWithTitle:@"外观与名称"
-                                        image:[UIImage systemImageNamed:@"paintbrush"]
-                                   identifier:nil
-                                      options:0
-                                     children:@[chgIcon, chgName, editFull, resetApp]]];
+    [themeItems addObject:[UIMenu menuWithTitle:@"外观与名称"
+                                          image:[UIImage systemImageNamed:@"paintbrush"]
+                                     identifier:nil
+                                        options:0
+                                       children:@[chgIcon, chgName, editFull, resetApp]]];
 
     // Submenu: Categories (inline selection with checkmarks!)
     NSMutableArray<UIMenuElement *> *catActions = [NSMutableArray array];
@@ -1978,14 +2120,9 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
         [weakSelf promptNewCategoryForEntry:entry];
     }]];
     NSString *catMenuTitle = cfg.categoryTag.length ? [NSString stringWithFormat:@"分类：%@", cfg.categoryTag] : @"分配游戏分类";
-    [orgItems addObject:[UIMenu menuWithTitle:catMenuTitle image:[UIImage systemImageNamed:@"tag"] identifier:nil options:0 children:catActions]];
+    [themeItems addObject:[UIMenu menuWithTitle:catMenuTitle image:[UIImage systemImageNamed:@"tag"] identifier:nil options:0 children:catActions]];
 
-    UIMenu *orgGroup = [UIMenu menuWithTitle:@"" image:nil identifier:nil options:UIMenuOptionsDisplayInline children:orgItems];
-
-    // Group 3: Tweak Folder, JIT Toggle, Containers & Files
-    NSMutableArray<UIMenuElement *> *fileItems = [NSMutableArray array];
-
-    // Direct Tweak Folder selector (no need to switch back to native list!)
+    // Direct Tweak Folder selector
     NSArray<NSString *> *tweakFolders = [LCATHostBridge availableTweakFolders];
     NSMutableArray<UIAction *> *tweakActions = [NSMutableArray array];
     UIAction *noneTweak = [UIAction actionWithTitle:@"None（不使用单游戏模块）"
@@ -2015,25 +2152,36 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
         [tweakActions addObject:ta];
     }
     NSString *tfMenuTitle = entry.tweakFolder.length ? [NSString stringWithFormat:@"模块文件夹：%@", entry.tweakFolder] : @"配置模块文件夹 (None)";
-    [fileItems addObject:[UIMenu menuWithTitle:tfMenuTitle
-                                         image:[UIImage systemImageNamed:@"wrench.and.screwdriver"]
-                                    identifier:nil
-                                       options:0
-                                      children:tweakActions]];
+    [themeItems addObject:[UIMenu menuWithTitle:tfMenuTitle
+                                          image:[UIImage systemImageNamed:@"wrench.and.screwdriver"]
+                                     identifier:nil
+                                        options:0
+                                       children:tweakActions]];
 
     // Direct JIT Launch Script selector (for non-32-bit apps)
     if (!entry.is32Bit) {
         NSString *curScript = entry.jitLaunchScriptJs ?: @"";
-        UIAction *defScript = [UIAction actionWithTitle:@"默认 (universal.js)"
+        UIAction *defScript = [UIAction actionWithTitle:@"默认 (无脚本/自动)"
                                                   image:[UIImage systemImageNamed:@"sparkles"]
                                              identifier:nil
                                                 handler:^(UIAction *a) {
             if ([LCATHostBridge setEntry:entry jitLaunchScriptJs:nil error:nil]) {
                 [weakSelf refreshApps];
-                [LCATToastBannerView showInView:weakSelf.view symbolName:@"doc.text.fill" message:@"JIT 脚本已设为默认 (universal.js)"];
+                [LCATToastBannerView showInView:weakSelf.view symbolName:@"doc.text.fill" message:@"JIT 脚本已设为默认"];
             }
         }];
         defScript.state = (curScript.length == 0) ? UIMenuElementStateOn : UIMenuElementStateOff;
+
+        UIAction *autoScript = [UIAction actionWithTitle:@"自动匹配 (StikDebug 规则)"
+                                                   image:[UIImage systemImageNamed:@"wand.and.stars"]
+                                              identifier:nil
+                                                 handler:^(UIAction *a) {
+            if ([LCATHostBridge setEntry:entry jitLaunchScriptJs:@"auto" error:nil]) {
+                [weakSelf refreshApps];
+                [LCATToastBannerView showInView:weakSelf.view symbolName:@"wand.and.stars" message:@"JIT 脚本已设为自动匹配 (StikDebug 规则)"];
+            }
+        }];
+        autoScript.state = [curScript isEqualToString:@"auto"] ? UIMenuElementStateOn : UIMenuElementStateOff;
 
         UIAction *univScript = [UIAction actionWithTitle:@"universal.js"
                                                    image:[UIImage systemImageNamed:@"doc.text"]
@@ -2057,6 +2205,28 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
         }];
         legacyScript.state = [curScript isEqualToString:@"/Frameworks/StikJIT.framework/legacy.js"] ? UIMenuElementStateOn : UIMenuElementStateOff;
 
+        UIAction *geodeScript = [UIAction actionWithTitle:@"Geode.js"
+                                                    image:[UIImage systemImageNamed:@"doc.text"]
+                                               identifier:nil
+                                                  handler:^(UIAction *a) {
+            if ([LCATHostBridge setEntry:entry jitLaunchScriptJs:@"/Geode.js" error:nil]) {
+                [weakSelf refreshApps];
+                [LCATToastBannerView showInView:weakSelf.view symbolName:@"doc.text.fill" message:@"JIT 脚本已设为 Geode.js"];
+            }
+        }];
+        geodeScript.state = [curScript isEqualToString:@"/Geode.js"] ? UIMenuElementStateOn : UIMenuElementStateOff;
+
+        UIAction *maciOSScript = [UIAction actionWithTitle:@"maciOS.js"
+                                                     image:[UIImage systemImageNamed:@"doc.text"]
+                                                identifier:nil
+                                                   handler:^(UIAction *a) {
+            if ([LCATHostBridge setEntry:entry jitLaunchScriptJs:@"/maciOS.js" error:nil]) {
+                [weakSelf refreshApps];
+                [LCATToastBannerView showInView:weakSelf.view symbolName:@"doc.text.fill" message:@"JIT 脚本已设为 maciOS.js"];
+            }
+        }];
+        maciOSScript.state = [curScript isEqualToString:@"/maciOS.js"] ? UIMenuElementStateOn : UIMenuElementStateOff;
+
         UIAction *importScript = [UIAction actionWithTitle:@"从「文件」导入自定义 .js…"
                                                      image:[UIImage systemImageNamed:@"folder.badge.plus"]
                                                 identifier:nil
@@ -2069,14 +2239,22 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
         }];
 
         NSString *scriptMenuTitle = [NSString stringWithFormat:@"JIT 脚本：%@", [LCATHostBridge displayLabelForJITScript:entry.jitLaunchScriptJs]];
-        [fileItems addObject:[UIMenu menuWithTitle:scriptMenuTitle
-                                             image:[UIImage systemImageNamed:@"doc.text"]
-                                        identifier:nil
-                                           options:0
-                                          children:@[defScript, univScript, legacyScript, importScript]]];
+        [themeItems addObject:[UIMenu menuWithTitle:scriptMenuTitle
+                                              image:[UIImage systemImageNamed:@"doc.text"]
+                                         identifier:nil
+                                            options:0
+                                           children:@[defScript, autoScript, univScript, legacyScript, geodeScript, maciOSScript, importScript]]];
     }
 
-    if (entry.containers.count > 1) {
+    // Submenu: More Paths & Containers (Bundle folder, pick another data folder, direct-launch container)
+    NSMutableArray<UIMenuElement *> *moreFileActions = [NSMutableArray array];
+    if (!entry.isShared && entry.containers.count > 1) {
+        [moreFileActions addObject:[UIAction actionWithTitle:@"选择容器打开数据文件夹…"
+                                                       image:[UIImage systemImageNamed:@"folder.badge.gearshape"]
+                                                  identifier:nil
+                                                     handler:^(UIAction *a) {
+            [weakSelf openDataFolderForEntry:entry];
+        }]];
         NSMutableArray<UIAction *> *cActs = [NSMutableArray array];
         for (NSDictionary *c in entry.containers) {
             if (![c isKindOfClass:NSDictionary.class]) continue;
@@ -2084,24 +2262,23 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
             NSString *folder = [c[@"folderName"] isKindOfClass:NSString.class] ? c[@"folderName"] : nil;
             if (folder.length == 0) continue;
             UIAction *ca = [UIAction actionWithTitle:cname image:[UIImage systemImageNamed:@"shippingbox"] identifier:nil handler:^(UIAction *a) {
-                [weakSelf launchEntryWithOptionalFlash:entry containerUUID:folder forceJIT:nil];
+                [weakSelf launchEntryWithOptionalFlash:entry containerUUID:folder multitask:nil forceJIT:nil];
             }];
-            ca.state = [folder isEqualToString:entry.dataUUID] ? UIMenuElementStateOn : UIMenuElementStateOff;
+            ca.state = [folder isEqualToString:activeContainer] ? UIMenuElementStateOn : UIMenuElementStateOff;
             [cActs addObject:ca];
         }
         if (cActs.count > 0) {
-            [fileItems addObject:[UIMenu menuWithTitle:@"切换数据容器启动"
-                                                 image:[UIImage systemImageNamed:@"shippingbox"]
-                                            identifier:nil
-                                               options:0
-                                              children:cActs]];
+            [moreFileActions addObject:[UIMenu menuWithTitle:@"指定容器直接启动"
+                                                       image:[UIImage systemImageNamed:@"shippingbox"]
+                                                  identifier:nil
+                                                     options:0
+                                                    children:cActs]];
         }
     }
-
-    UIAction *openData = [UIAction actionWithTitle:@"打开数据文件夹" image:[UIImage systemImageNamed:@"folder"] identifier:nil handler:^(UIAction *a) {
-        [weakSelf openDataFolderForEntry:entry];
-    }];
-    UIAction *openBundle = [UIAction actionWithTitle:@"打开应用包目录 (.app)" image:[UIImage systemImageNamed:@"doc.zipper"] identifier:nil handler:^(UIAction *a) {
+    [moreFileActions addObject:[UIAction actionWithTitle:@"打开应用包目录 (.app)"
+                                                   image:[UIImage systemImageNamed:@"doc.zipper"]
+                                              identifier:nil
+                                                 handler:^(UIAction *a) {
         [LCATHostBridge openAppBundleFolderForEntry:entry completion:^(BOOL opened, NSString * _Nullable msg, NSString * _Nullable path) {
             if (opened) return;
             UIAlertController *al = [UIAlertController alertControllerWithTitle:@"应用包目录" message:msg ?: @"无法跳转" preferredStyle:UIAlertControllerStyleAlert];
@@ -2114,51 +2291,37 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
             [al addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleCancel handler:nil]];
             [weakSelf presentViewController:al animated:YES completion:nil];
         }];
-    }];
-    UIAction *copyURL = [UIAction actionWithTitle:@"复制启动 URL" image:[UIImage systemImageNamed:@"link"] identifier:nil handler:^(UIAction *a) {
-        NSString *u = [LCATHostBridge launchURLStringForEntry:entry containerUUID:nil forceJIT:nil];
-        if (u.length) {
-            UIPasteboard.generalPasteboard.string = u;
-            [LCATToastBannerView showInView:weakSelf.view symbolName:@"link" message:@"已复制启动 URL"];
-        }
-    }];
-    [fileItems addObject:[UIMenu menuWithTitle:@"文件与链接"
-                                         image:[UIImage systemImageNamed:@"folder"]
-                                    identifier:nil
-                                       options:0
-                                      children:@[openData, openBundle, copyURL]]];
-    UIMenu *fileGroup = [UIMenu menuWithTitle:@"" image:nil identifier:nil options:UIMenuOptionsDisplayInline children:fileItems];
+    }]];
+    [themeItems addObject:[UIMenu menuWithTitle:@"更多路径与容器"
+                                          image:[UIImage systemImageNamed:@"ellipsis.circle"]
+                                     identifier:nil
+                                        options:0
+                                       children:moreFileActions]];
 
-    // Group 4: Hide / Uninstall
-    NSMutableArray<UIAction *> *dangerItems = [NSMutableArray array];
-    [dangerItems addObject:[UIAction actionWithTitle:entry.isHidden ? @"取消隐藏" : @"隐藏应用"
-                                               image:[UIImage systemImageNamed:entry.isHidden ? @"eye" : @"eye.slash"]
-                                          identifier:nil
-                                             handler:^(UIAction *a) {
+    [themeItems addObject:[UIAction actionWithTitle:entry.isHidden ? @"取消隐藏" : @"隐藏应用"
+                                              image:[UIImage systemImageNamed:entry.isHidden ? @"eye" : @"eye.slash"]
+                                         identifier:nil
+                                            handler:^(UIAction *a) {
         NSError *err = nil;
-        if ([LCATHostBridge setEntry:entry hidden:!entry.isHidden error:&err]) {
+        BOOL targetHidden = !entry.isHidden;
+        if ([LCATHostBridge setEntry:entry hidden:targetHidden error:&err]) {
             [weakSelf refreshApps];
-            [LCATToastBannerView showInView:weakSelf.view symbolName:entry.isHidden ? @"eye" : @"eye.slash" message:entry.isHidden ? @"已取消隐藏" : @"已隐藏应用"];
+            [LCATToastBannerView showInView:weakSelf.view symbolName:targetHidden ? @"eye.slash" : @"eye" message:targetHidden ? @"已隐藏应用" : @"已取消隐藏"];
         } else {
             [weakSelf showAlertTitle:@"操作失败" message:err.localizedDescription ?: @"无法写入 LCAppInfo.plist"];
         }
     }]];
-    if (!entry.isShared) {
-        UIAction *uninst = [UIAction actionWithTitle:@"卸载应用"
-                                               image:[UIImage systemImageNamed:@"trash"]
-                                          identifier:nil
-                                             handler:^(UIAction *a) {
-            [weakSelf confirmUninstallEntry:entry];
-        }];
-        uninst.attributes = UIMenuElementAttributesDestructive;
-        [dangerItems addObject:uninst];
-    }
-    UIMenu *dangerGroup = [UIMenu menuWithTitle:@"" image:nil identifier:nil options:UIMenuOptionsDisplayInline children:dangerItems];
+
+    [rootSections addObject:[UIMenu menuWithTitle:@"主题与快捷功能"
+                                              image:nil
+                                         identifier:nil
+                                            options:UIMenuOptionsDisplayInline
+                                           children:themeItems]];
 
     NSString *menuHeader = cfg.playCount > 0
         ? [NSString stringWithFormat:@"%@（已玩 %lu 次）", title, (unsigned long)cfg.playCount]
         : title;
-    return [UIMenu menuWithTitle:menuHeader children:@[launchGroup, orgGroup, fileGroup, dangerGroup]];
+    return [UIMenu menuWithTitle:menuHeader children:rootSections];
 }
 
 #pragma mark - Native iOS SpringBoard Drag & Drop Reordering
@@ -2408,6 +2571,7 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
 
 - (void)openDataFolderForEntry:(LCATAppEntry *)entry {
     if (!entry.isShared && entry.containers.count > 1) {
+        NSString *activeFolder = [LCATHostBridge activeContainerFolderForEntry:entry];
         UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"选择要打开的数据容器" message:nil preferredStyle:UIAlertControllerStyleActionSheet];
         __weak typeof(self) weakSelf = self;
         for (NSDictionary *c in entry.containers) {
@@ -2415,7 +2579,7 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
             NSString *name = [c[@"name"] isKindOfClass:NSString.class] ? c[@"name"] : @"默认容器";
             NSString *folder = [c[@"folderName"] isKindOfClass:NSString.class] ? c[@"folderName"] : nil;
             if (folder.length == 0) continue;
-            NSString *label = [folder isEqualToString:entry.dataUUID] ? [name stringByAppendingString:@"（当前默认）"] : name;
+            NSString *label = [folder isEqualToString:activeFolder] ? [name stringByAppendingString:@"（当前默认）"] : name;
             [sheet addAction:[UIAlertAction actionWithTitle:label style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
                 [weakSelf performOpenDataFolderForEntry:entry containerUUID:folder];
             }]];
@@ -2425,7 +2589,7 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
         [self presentViewController:sheet animated:YES completion:nil];
         return;
     }
-    [self performOpenDataFolderForEntry:entry containerUUID:nil];
+    [self performOpenDataFolderForEntry:entry containerUUID:[LCATHostBridge activeContainerFolderForEntry:entry]];
 }
 
 - (void)performOpenDataFolderForEntry:(LCATAppEntry *)entry containerUUID:(nullable NSString *)containerUUID {
@@ -2459,27 +2623,14 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
 }
 
 - (void)confirmUninstallEntry:(LCATAppEntry *)entry {
-    UIAlertController *al = [UIAlertController alertControllerWithTitle:[NSString stringWithFormat:@"卸载「%@」？", entry.originalName]
-                                                                message:@"将删除该应用包。如需彻底清理钥匙串或管理多容器，建议使用原版列表。"
-                                                         preferredStyle:UIAlertControllerStyleAlert];
-    [al addAction:[UIAlertAction actionWithTitle:@"仅卸载应用（保留存档）" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a) {
-        NSError *err = nil;
-        if ([LCATHostBridge uninstallEntry:entry deleteContainers:NO error:&err]) {
-            [self refreshApps];
-        } else {
-            [self showAlertTitle:@"卸载失败" message:err.localizedDescription ?: @"删除失败"];
+    __weak typeof(self) weakSelf = self;
+    [LCATHostBridge uninstallEntryInteractive:entry fromViewController:self completion:^(BOOL removed, NSString * _Nullable errorMessage) {
+        if (removed) {
+            [weakSelf refreshApps];
+        } else if (errorMessage.length > 0) {
+            [weakSelf showAlertTitle:@"卸载失败" message:errorMessage];
         }
-    }]];
-    [al addAction:[UIAlertAction actionWithTitle:@"卸载并删除数据容器" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a) {
-        NSError *err = nil;
-        if ([LCATHostBridge uninstallEntry:entry deleteContainers:YES error:&err]) {
-            [self refreshApps];
-        } else {
-            [self showAlertTitle:@"卸载失败" message:err.localizedDescription ?: @"删除失败"];
-        }
-    }]];
-    [al addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
-    [self presentViewController:al animated:YES completion:nil];
+    }];
 }
 
 #pragma mark - Triple-Tap Hidden Apps Unlock
@@ -2491,6 +2642,7 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
     if (![ctx canEvaluatePolicy:LAPolicyDeviceOwnerAuthentication error:&err]) {
         if (err.code == LAErrorPasscodeNotSet) {
             self.hiddenUnlocked = YES;
+            [LCATHostBridge setHostHiddenAppUnlocked:YES];
             [self refreshApps];
         } else {
             [self showAlertTitle:@"无法解锁" message:@"设备未启用面容 ID 或锁屏密码。"];
@@ -2501,6 +2653,7 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
         dispatch_async(dispatch_get_main_queue(), ^{
             if (ok || authErr.code == LAErrorPasscodeNotSet) {
                 self.hiddenUnlocked = YES;
+                [LCATHostBridge setHostHiddenAppUnlocked:YES];
                 [self refreshApps];
             }
         });

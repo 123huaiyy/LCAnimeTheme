@@ -45,8 +45,12 @@ NS_ASSUME_NONNULL_BEGIN
 + (BOOL)isSecondaryLiveContainer; // Live2 / Live3 (scheme != "livecontainer")
 + (BOOL)isBuiltInSideStoreAvailable;
 + (nullable NSUserDefaults *)appGroupDefaults;
++ (NSString *)localizedHostStringForKey:(NSString *)key fallback:(NSString *)fallback;
 + (NSString *)localizedMyAppsTitle;
 + (NSString *)localizedAppCounterForCount:(NSUInteger)count;
++ (BOOL)hasBuiltInThemeHostBridge;
++ (BOOL)isHostHiddenAppUnlocked;
++ (void)setHostHiddenAppUnlocked:(BOOL)unlocked;
 
 // App scanning (read-only on .app bundles)
 + (NSArray<LCATAppEntry *> *)scanInstalledAppsIncludingHidden:(BOOL)includeHidden
@@ -63,12 +67,35 @@ NS_ASSUME_NONNULL_BEGIN
                     completion:(void (^)(UIImage * _Nullable image))completion;
 + (void)purgeIconCache;
 
-// Native URL-based launch (preserves signing, JIT, containers, Face ID lock, LocalDevVPN, multitask)
+// Native URL-based / host-bridged launch (preserves signing, JIT, containers, Face ID lock, LocalDevVPN, multitask)
++ (BOOL)shouldLaunchInMultitaskForEntry:(LCATAppEntry *)entry;
++ (nullable NSString *)activeContainerFolderForEntry:(LCATAppEntry *)entry;
++ (BOOL)selectContainerFolder:(NSString *)containerFolder forEntry:(LCATAppEntry *)entry;
 + (void)launchEntry:(LCATAppEntry *)entry
       containerUUID:(nullable NSString *)containerUUID
            forceJIT:(nullable NSNumber *)forceJIT
          completion:(nullable void (^)(BOOL accepted, NSString * _Nullable errorMessage))completion;
++ (void)launchEntry:(LCATAppEntry *)entry
+      containerUUID:(nullable NSString *)containerUUID
+          multitask:(nullable NSNumber *)multitask
+           forceJIT:(nullable NSNumber *)forceJIT
+         completion:(nullable void (^)(BOOL accepted, NSString * _Nullable errorMessage))completion;
 + (void)launchBuiltInSideStoreWithCompletion:(nullable void (^)(BOOL accepted, NSString * _Nullable errorMessage))completion;
+
+// Original LC native banner actions (Open LCAppSettingsView, Save Icon, App Clip, Native Uninstall)
++ (void)openNativeAppSettingsForEntry:(LCATAppEntry *)entry
+                   fromViewController:(UIViewController *)presenter
+                      fallbackHandler:(nullable void (^)(void))fallbackHandler;
++ (void)saveAppIconForEntry:(LCATAppEntry *)entry
+         fromViewController:(UIViewController *)presenter
+            completionError:(nullable void (^)(NSString * _Nullable errorMessage))completionError;
++ (void)createAppClipForEntry:(LCATAppEntry *)entry
+                containerUUID:(nullable NSString *)containerUUID
+           fromViewController:(UIViewController *)presenter
+              completionError:(nullable void (^)(NSString * _Nullable errorMessage))completionError;
++ (void)uninstallEntryInteractive:(LCATAppEntry *)entry
+               fromViewController:(UIViewController *)presenter
+                       completion:(nullable void (^)(BOOL removed, NSString * _Nullable errorMessage))completion;
 
 // App visibility / tweak folder / JIT / uninstall / sort mirroring (safe wrappers with live LCAppInfo RAM sync)
 + (BOOL)setEntry:(LCATAppEntry *)entry hidden:(BOOL)hidden error:(NSError * _Nullable * _Nullable)error;

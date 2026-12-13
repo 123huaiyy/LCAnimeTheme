@@ -48,6 +48,7 @@ xcrun --sdk iphoneos clang \
   -framework PhotosUI \
   -framework UniformTypeIdentifiers \
   -framework LocalAuthentication \
+  -framework SafariServices \
   -framework WebKit \
   -framework GameController \
   -lz \
