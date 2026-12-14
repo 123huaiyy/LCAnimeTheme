@@ -228,13 +228,20 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
     [self.doneEditingButton addTarget:self action:@selector(exitJiggleEditMode) forControlEvents:UIControlEventTouchUpInside];
     [self.headerGlassBar.contentView addSubview:self.doneEditingButton];
 
-    // Search Bar wrapped in clean capsule
-    self.searchGlassWrap = [[LCATGlassView alloc] initWithCornerRadius:12.0];
+    // Search Bar wrapped in clean single-capsule glass (strip UIKit's double inner pill!)
+    self.searchGlassWrap = [[LCATGlassView alloc] initWithCornerRadius:18.0];
     [self.launcherPanel addSubview:self.searchGlassWrap];
     self.searchBar = [UISearchBar new];
     self.searchBar.searchBarStyle = UISearchBarStyleMinimal;
     self.searchBar.placeholder = @"搜索已安装游戏与应用";
     self.searchBar.delegate = self;
+    UIGraphicsImageRenderer *clearImgRenderer = [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(4.0, 4.0)];
+    UIImage *clearImg = [clearImgRenderer imageWithActions:^(__unused UIGraphicsImageRendererContext *ctx) {}];
+    self.searchBar.backgroundImage = clearImg;
+    [self.searchBar setSearchFieldBackgroundImage:clearImg forState:UIControlStateNormal];
+    self.searchBar.searchTextField.backgroundColor = UIColor.clearColor;
+    self.searchBar.searchTextField.borderStyle = UITextBorderStyleNone;
+    self.searchBar.searchTextField.clipsToBounds = NO;
     [self.searchGlassWrap.contentView addSubview:self.searchBar];
 
     // Category Filter Pill Strip
@@ -506,6 +513,9 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
         s.layoutMode = mode;
     }
     [s saveAndNotify];
+    [self.view setNeedsLayout];
+    [self.view layoutIfNeeded];
+    [self filterApps];
 }
 
 static void LCATCollectVisibleBarMaxY(UIView *view, UIView *refView, CGFloat maxAllowedY, CGFloat *ioMaxY) {
@@ -736,7 +746,8 @@ static void LCATCollectVisibleBarMaxY(UIView *view, UIView *refView, CGFloat max
     CGFloat contentTop = CGRectGetMaxY(self.headerGlassBar.frame) + 8.0;
     if (!hasNativeTopSearch) {
         self.searchGlassWrap.frame = CGRectMake(sidePad, contentTop, MAX(0, w - sidePad * 2.0), 36.0);
-        self.searchBar.frame = CGRectInset(self.searchGlassWrap.bounds, 2.0, -4.0);
+        self.searchGlassWrap.cornerRadius = 18.0;
+        self.searchBar.frame = CGRectMake(4.0, 0.0, MAX(0, self.searchGlassWrap.bounds.size.width - 8.0), 36.0);
         contentTop = CGRectGetMaxY(self.searchGlassWrap.frame) + 6.0;
     }
 
@@ -871,6 +882,8 @@ static void LCATCollectVisibleBarMaxY(UIView *view, UIView *refView, CGFloat max
 
 - (void)onSettingsChanged {
     [self applyThemeAndSettings];
+    [self.view setNeedsLayout];
+    [self.view layoutIfNeeded];
     [self.collectionView.collectionViewLayout invalidateLayout];
     [self.collectionView reloadData];
     [self updateConsoleDockForFocusedIndex];
@@ -962,8 +975,11 @@ static void LCATCollectVisibleBarMaxY(UIView *view, UIView *refView, CGFloat max
 
     self.doneEditingButton.backgroundColor = [primary colorWithAlphaComponent:0.92];
     [self.doneEditingButton setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
-    self.layoutButton.menu = [self buildLayoutMenu];
-    self.sortButton.menu = [self buildSortMenu];
+    __weak typeof(self) weakMenuSelf = self;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        weakMenuSelf.layoutButton.menu = [weakMenuSelf buildLayoutMenu];
+        weakMenuSelf.sortButton.menu = [weakMenuSelf buildSortMenu];
+    });
     [self updateHeaderEditingButtonsVisibility];
 
     [self.statusPillGlass applyThemeWithTint:preset.cardTintColor borderColor:border opacity:MIN(0.88, s.cardOpacity + 0.08)
@@ -984,7 +1000,14 @@ static void LCATCollectVisibleBarMaxY(UIView *view, UIView *refView, CGFloat max
     [self.returnButton setTitleColor:textColor forState:UIControlStateNormal];
 
     self.searchBar.searchTextField.textColor = textColor;
+    self.searchBar.searchTextField.backgroundColor = UIColor.clearColor;
     self.searchBar.searchTextField.font = [[LCATFontManager shared] fontOfSize:14.0 weight:UIFontWeightRegular];
+    UIColor *phColor = [[s resolvedSecondaryTextColor] colorWithAlphaComponent:0.78];
+    self.searchBar.searchTextField.attributedPlaceholder = [[NSAttributedString alloc] initWithString:@"搜索已安装游戏与应用"
+                                                                                       attributes:@{NSForegroundColorAttributeName: phColor}];
+    if (self.searchBar.searchTextField.leftView) {
+        self.searchBar.searchTextField.leftView.tintColor = phColor;
+    }
     self.emptyLabel.textColor = [s resolvedSecondaryTextColor];
     self.emptyLabel.font = [[LCATFontManager shared] fontOfSize:14.0 weight:UIFontWeightMedium];
     self.footerLabel.textColor = [s resolvedSecondaryTextColor];
@@ -1695,25 +1718,38 @@ referenceSizeForHeaderInSection:(NSInteger)section {
     }];
 }
 
-- (void)handleFolderModalAppTap:(UITapGestureRecognizer *)tap {
-    NSInteger idx = tap.view.tag;
-    NSArray<LCATAppEntry *> *entries = nil;
-    // Retrieve attached bucket entries safely from superview/grid
+- (nullable LCATAppEntry *)folderEntryForTileTag:(NSInteger)tag {
     for (NSDictionary *b in self.folderBuckets) {
         if ([b[@"key"] isEqualToString:self.folderModalBackdrop.accessibilityIdentifier]) {
-            entries = b[@"entries"];
+            NSArray<LCATAppEntry *> *entries = b[@"entries"];
+            if (tag >= 0 && tag < (NSInteger)entries.count) {
+                return entries[(NSUInteger)tag];
+            }
             break;
         }
     }
+    return nil;
+}
+
+- (void)handleFolderModalAppTap:(UIControl *)sender {
+    LCATAppEntry *entry = [self folderEntryForTileTag:sender.tag];
     [self dismissFolderModal];
-    if (idx >= 0 && idx < (NSInteger)entries.count) {
-        LCATAppEntry *entry = entries[(NSUInteger)idx];
+    if (entry) {
         if ([LCATSettingsStore shared].openDetailOnTap) {
             [self openGameDetailSheetForEntry:entry];
         } else {
             [self launchEntryWithOptionalFlash:entry containerUUID:nil forceJIT:nil];
         }
     }
+}
+
+- (void)handleFolderModalAppLongPress:(UILongPressGestureRecognizer *)lp {
+    if (lp.state != UIGestureRecognizerStateBegan) return;
+    LCATAppEntry *entry = [self folderEntryForTileTag:lp.view.tag];
+    if (!entry) return;
+    LCATHapticImpact(UIImpactFeedbackStyleLight, 0.7);
+    [self dismissFolderModal];
+    [self openGameDetailSheetForEntry:entry];
 }
 
 - (void)openFolderModalWithBucket:(NSDictionary *)bucket {
@@ -1723,14 +1759,19 @@ referenceSizeForHeaderInSection:(NSInteger)section {
     LCATSettingsStore *s = [LCATSettingsStore shared];
     LCATThemePreset *preset = [s activePreset];
 
-    UIView *bd = [[UIView alloc] initWithFrame:self.launcherPanel.bounds];
+    UIView *bd = [[UIView alloc] initWithFrame:self.view.bounds];
     bd.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-    bd.backgroundColor = [UIColor.blackColor colorWithAlphaComponent:0.42];
     bd.accessibilityIdentifier = bucket[@"key"];
-    UITapGestureRecognizer *dismissTap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(dismissFolderModal)];
-    dismissTap.cancelsTouchesInView = NO;
-    [bd addGestureRecognizer:dismissTap];
-    [self.launcherPanel addSubview:bd];
+
+    UIButton *scrimBtn = [UIButton buttonWithType:UIButtonTypeCustom];
+    scrimBtn.frame = bd.bounds;
+    scrimBtn.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    scrimBtn.backgroundColor = [UIColor.blackColor colorWithAlphaComponent:0.42];
+    [scrimBtn addTarget:self action:@selector(dismissFolderModal) forControlEvents:UIControlEventTouchUpInside];
+    [bd addSubview:scrimBtn];
+
+    [self.view addSubview:bd];
+    [self.view bringSubviewToFront:bd];
     self.folderModalBackdrop = bd;
 
     LCATGlassView *card = [[LCATGlassView alloc] initWithCornerRadius:28.0];
@@ -1743,21 +1784,29 @@ referenceSizeForHeaderInSection:(NSInteger)section {
                 glassEnabled:YES
            preferNativeGlass:s.preferNativeLiquidGlass
               glassIntensity:MAX(0.60, s.glassIntensity)];
-    UITapGestureRecognizer *noopTap = [[UITapGestureRecognizer alloc] initWithTarget:nil action:nil];
-    [card addGestureRecognizer:noopTap];
     [bd addSubview:card];
 
     UILabel *titleLbl = [UILabel new];
     titleLbl.translatesAutoresizingMaskIntoConstraints = NO;
     titleLbl.text = [NSString stringWithFormat:@"%@（%lu）", title, (unsigned long)bEntries.count];
-    titleLbl.font = [[LCATFontManager shared] fontOfSize:18.0 weight:UIFontWeightBold];
+    titleLbl.font = [[LCATFontManager shared] fontOfSize:17.5 weight:UIFontWeightBold];
     titleLbl.textColor = [s resolvedTextColor];
     titleLbl.textAlignment = NSTextAlignmentCenter;
     [card.contentView addSubview:titleLbl];
 
+    UIButton *closeBtn = [UIButton buttonWithType:UIButtonTypeSystem];
+    closeBtn.translatesAutoresizingMaskIntoConstraints = NO;
+    UIImageSymbolConfiguration *closeCfg = [UIImageSymbolConfiguration configurationWithPointSize:18 weight:UIFontWeightMedium];
+    [closeBtn setImage:[UIImage systemImageNamed:@"xmark.circle.fill" withConfiguration:closeCfg] forState:UIControlStateNormal];
+    closeBtn.tintColor = [[s resolvedSecondaryTextColor] colorWithAlphaComponent:0.8];
+    [closeBtn addTarget:self action:@selector(dismissFolderModal) forControlEvents:UIControlEventTouchUpInside];
+    [card.contentView addSubview:closeBtn];
+
     UIScrollView *scroll = [UIScrollView new];
     scroll.translatesAutoresizingMaskIntoConstraints = NO;
     scroll.showsVerticalScrollIndicator = YES;
+    scroll.delaysContentTouches = NO;
+    scroll.canCancelContentTouches = YES;
     [card.contentView addSubview:scroll];
 
     UIStackView *rowsStack = [UIStackView new];
@@ -1778,12 +1827,12 @@ referenceSizeForHeaderInSection:(NSInteger)section {
             if (idx < bEntries.count) {
                 LCATAppEntry *entry = bEntries[idx];
                 LCATGameCustomConfig *cfg = [s gameConfigForStorageKey:entry.storageKey];
-                UIView *tile = [UIView new];
+                UIButton *tile = [UIButton buttonWithType:UIButtonTypeCustom];
                 tile.tag = (NSInteger)idx;
-                tile.userInteractionEnabled = YES;
                 [tile.heightAnchor constraintEqualToConstant:92.0].active = YES;
-                UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(handleFolderModalAppTap:)];
-                [tile addGestureRecognizer:tap];
+                [tile addTarget:self action:@selector(handleFolderModalAppTap:) forControlEvents:UIControlEventTouchUpInside];
+                UILongPressGestureRecognizer *lp = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(handleFolderModalAppLongPress:)];
+                [tile addGestureRecognizer:lp];
 
                 LCATIconView *iv = [LCATIconView new];
                 iv.translatesAutoresizingMaskIntoConstraints = NO;
@@ -1807,6 +1856,7 @@ referenceSizeForHeaderInSection:(NSInteger)section {
                 lbl.textColor = [s resolvedTextColor];
                 lbl.textAlignment = NSTextAlignmentCenter;
                 lbl.lineBreakMode = NSLineBreakByTruncatingTail;
+                lbl.userInteractionEnabled = NO;
                 [tile addSubview:lbl];
 
                 [NSLayoutConstraint activateConstraints:@[
@@ -1831,16 +1881,20 @@ referenceSizeForHeaderInSection:(NSInteger)section {
 
     NSInteger rowCount = (NSInteger)((bEntries.count + (NSUInteger)cols - 1) / (NSUInteger)cols);
     CGFloat contentH = MAX(108.0, (CGFloat)rowCount * 92.0 + MAX(0, rowCount - 1) * 14.0);
-    CGFloat cardW = isPad ? 420.0 : MIN(340.0, self.launcherPanel.bounds.size.width - 36.0);
-    CGFloat maxScrollH = MIN(contentH, self.launcherPanel.bounds.size.height * 0.56);
+    CGFloat cardW = isPad ? 420.0 : MIN(340.0, self.view.bounds.size.width - 36.0);
+    CGFloat maxScrollH = MIN(contentH, self.view.bounds.size.height * 0.56);
 
     [NSLayoutConstraint activateConstraints:@[
         [card.centerXAnchor constraintEqualToAnchor:bd.centerXAnchor],
         [card.centerYAnchor constraintEqualToAnchor:bd.centerYAnchor],
         [card.widthAnchor constraintEqualToConstant:cardW],
         [titleLbl.topAnchor constraintEqualToAnchor:card.contentView.topAnchor constant:16.0],
-        [titleLbl.leadingAnchor constraintEqualToAnchor:card.contentView.leadingAnchor constant:16.0],
-        [titleLbl.trailingAnchor constraintEqualToAnchor:card.contentView.trailingAnchor constant:-16.0],
+        [titleLbl.leadingAnchor constraintEqualToAnchor:card.contentView.leadingAnchor constant:44.0],
+        [titleLbl.trailingAnchor constraintEqualToAnchor:card.contentView.trailingAnchor constant:-44.0],
+        [closeBtn.centerYAnchor constraintEqualToAnchor:titleLbl.centerYAnchor],
+        [closeBtn.trailingAnchor constraintEqualToAnchor:card.contentView.trailingAnchor constant:-12.0],
+        [closeBtn.widthAnchor constraintEqualToConstant:28.0],
+        [closeBtn.heightAnchor constraintEqualToConstant:28.0],
         [scroll.topAnchor constraintEqualToAnchor:titleLbl.bottomAnchor constant:14.0],
         [scroll.leadingAnchor constraintEqualToAnchor:card.contentView.leadingAnchor constant:14.0],
         [scroll.trailingAnchor constraintEqualToAnchor:card.contentView.trailingAnchor constant:-14.0],
@@ -2196,13 +2250,15 @@ referenceSizeForHeaderInSection:(NSInteger)section {
         pill.tag = (NSInteger)i;
         [pill.heightAnchor constraintEqualToConstant:26.0].active = YES;
         if (active) {
-            pill.backgroundColor = [primary colorWithAlphaComponent:preset.isDark ? 0.24 : 0.16];
+            pill.backgroundColor = [primary colorWithAlphaComponent:preset.isDark ? 0.28 : 0.22];
             [pill setTitleColor:primary forState:UIControlStateNormal];
-            pill.layer.borderWidth = 0.0;
+            pill.layer.borderWidth = 0.5;
+            pill.layer.borderColor = [primary colorWithAlphaComponent:0.35].CGColor;
         } else {
-            pill.backgroundColor = UIColor.clearColor;
-            [pill setTitleColor:[textColor colorWithAlphaComponent:0.75] forState:UIControlStateNormal];
-            pill.layer.borderWidth = 0.0;
+            pill.backgroundColor = [preset.cardTintColor colorWithAlphaComponent:preset.isDark ? 0.34 : 0.42];
+            [pill setTitleColor:[textColor colorWithAlphaComponent:0.90] forState:UIControlStateNormal];
+            pill.layer.borderWidth = 0.5;
+            pill.layer.borderColor = [UIColor.whiteColor colorWithAlphaComponent:preset.isDark ? 0.12 : 0.28].CGColor;
         }
         [pill addTarget:self action:@selector(categoryPillTapped:) forControlEvents:UIControlEventTouchUpInside];
         [self.categoryStack addArrangedSubview:pill];
@@ -2210,10 +2266,10 @@ referenceSizeForHeaderInSection:(NSInteger)section {
 
     UIButton *manage = [UIButton buttonWithType:UIButtonTypeSystem];
     [manage setTitle:@" + 分类 " forState:UIControlStateNormal];
-    manage.titleLabel.font = [[LCATFontManager shared] fontOfSize:11.5 weight:UIFontWeightRegular];
+    manage.titleLabel.font = [[LCATFontManager shared] fontOfSize:11.5 weight:UIFontWeightMedium];
     manage.layer.cornerRadius = 13.0;
-    manage.backgroundColor = UIColor.clearColor;
-    [manage setTitleColor:[s resolvedSecondaryTextColor] forState:UIControlStateNormal];
+    manage.backgroundColor = [preset.cardTintColor colorWithAlphaComponent:preset.isDark ? 0.30 : 0.38];
+    [manage setTitleColor:[textColor colorWithAlphaComponent:0.85] forState:UIControlStateNormal];
     [manage.heightAnchor constraintEqualToConstant:26.0].active = YES;
     manage.showsMenuAsPrimaryAction = YES;
     manage.menu = [self buildCategoryManageMenu];

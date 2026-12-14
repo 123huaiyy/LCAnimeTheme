@@ -331,6 +331,7 @@ static UILabel *LCATMakeBadgeLabel(NSString *text, UIColor *bg, UIColor *fg) {
 
         _glassCard = [[LCATGlassView alloc] initWithCornerRadius:20.0];
         _glassCard.interactiveGlass = NO;
+        _glassCard.userInteractionEnabled = NO;
         [self.contentView addSubview:_glassCard];
 
         _bannerImageView = [UIImageView new];
@@ -488,6 +489,7 @@ static UILabel *LCATMakeBadgeLabel(NSString *text, UIColor *bg, UIColor *fg) {
         self.backgroundColor = UIColor.clearColor;
         _glassCard = [[LCATGlassView alloc] initWithCornerRadius:22.0];
         _glassCard.interactiveGlass = NO;
+        _glassCard.userInteractionEnabled = NO;
         [self.contentView addSubview:_glassCard];
 
         _coverImageView = [UIImageView new];
@@ -618,6 +620,7 @@ static UILabel *LCATMakeBadgeLabel(NSString *text, UIColor *bg, UIColor *fg) {
         self.backgroundColor = UIColor.clearColor;
         _glassCard = [[LCATGlassView alloc] initWithCornerRadius:18.0];
         _glassCard.interactiveGlass = NO;
+        _glassCard.userInteractionEnabled = NO;
         [self.contentView addSubview:_glassCard];
 
         _posterImageView = [UIImageView new];
@@ -831,6 +834,7 @@ static UILabel *LCATMakeBadgeLabel(NSString *text, UIColor *bg, UIColor *fg) {
         self.backgroundColor = UIColor.clearColor;
         _glassCard = [[LCATGlassView alloc] initWithCornerRadius:20.0];
         _glassCard.interactiveGlass = NO;
+        _glassCard.userInteractionEnabled = NO;
         [self.contentView addSubview:_glassCard];
 
         _coverImageView = [UIImageView new];
@@ -993,8 +997,10 @@ static UILabel *LCATMakeBadgeLabel(NSString *text, UIColor *bg, UIColor *fg) {
 - (instancetype)initWithFrame:(CGRect)frame {
     if ((self = [super initWithFrame:frame])) {
         self.backgroundColor = UIColor.clearColor;
+        self.contentView.backgroundColor = UIColor.clearColor;
         _folderGlass = [[LCATGlassView alloc] initWithCornerRadius:26.0];
-        _folderGlass.interactiveGlass = YES;
+        _folderGlass.interactiveGlass = NO;
+        _folderGlass.userInteractionEnabled = NO;
         [self.contentView addSubview:_folderGlass];
 
         NSMutableArray<UIImageView *> *arr = [NSMutableArray arrayWithCapacity:4];
@@ -1058,6 +1064,8 @@ static UILabel *LCATMakeBadgeLabel(NSString *text, UIColor *bg, UIColor *fg) {
                             glassEnabled:YES
                        preferNativeGlass:settings.preferNativeLiquidGlass
                           glassIntensity:MAX(0.45, settings.glassIntensity)];
+    self.folderGlass.interactiveGlass = NO;
+    self.folderGlass.userInteractionEnabled = NO;
 
     BOOL showMore = (totalCount > 4);
     for (NSUInteger i = 0; i < 4; i++) {
