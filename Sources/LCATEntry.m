@@ -149,6 +149,8 @@ static void LCATDiscoveryTick(BOOL forceSync) {
                 LCATLastObservedBeautifyState = builtInEnabled;
                 // Beautify secondary pages (Sources, Tweaks, Settings & pushed detail views) only when VC or state changes
                 [[LCATPageBeautifier shared] refreshWindow:window skippingViewController:host];
+            } else {
+                [[LCATPageBeautifier shared] syncBarsIfNeededInWindow:window];
             }
 
             if (builtInManaged) {
@@ -306,13 +308,12 @@ static void LCAnimeThemeInitialize(void) {
         LCATBootTimestamp = CFAbsoluteTimeGetCurrent();
         // Auto-install bundled default theme pack on first boot (if present in built-in edition)
         LCATAutoInstallBundledDefaultThemeIfNeeded();
+        // Synchronously initialize LCATSettingsStore before Frame 0 so SwiftUI mirrors exact theme color & style
+        LCATSettingsStore *st = [LCATSettingsStore shared];
         // Auto-heal stale NativeList layout persisted from older builds in host-managed mode
-        if (LCATIsBuiltInHostManaged()) {
-            LCATSettingsStore *st = [LCATSettingsStore shared];
-            if (st.layoutMode == LCATLayoutModeNativeList) {
-                st.layoutMode = LCATLayoutModeDesktopGrid;
-                [st saveAndNotify];
-            }
+        if (LCATIsBuiltInHostManaged() && st.layoutMode == LCATLayoutModeNativeList) {
+            st.layoutMode = LCATLayoutModeDesktopGrid;
+            [st saveAndNotify];
         }
         // Start decoding wallpaper & mascot immediately while LiveContainer is booting!
         LCATPrewarmColdLaunchMedia();

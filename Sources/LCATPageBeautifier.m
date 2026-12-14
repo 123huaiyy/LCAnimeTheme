@@ -100,9 +100,8 @@ static const NSInteger kLCATSecondaryBackdropTag = 0x4C434154;
     LCATSettingsStore *s = [LCATSettingsStore shared];
     LCATThemePreset *p = [s activePreset];
 
-    // Respect the host view's real system Light/Dark appearance so secondary pages
-    // (Settings, Sources, Tweaks) never mysteriously flip into Dark Mode when switching anime themes.
-    BOOL effectiveDark = (self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark);
+    // Match the theme's Light/Dark style when global bar theming is active; otherwise follow system style.
+    BOOL effectiveDark = s.applyGlobalBarTheming ? p.isDark : (self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark);
     UIColor *topColor = nil;
     UIColor *bottomColor = nil;
     if (p.isDark == effectiveDark) {
@@ -222,7 +221,7 @@ static const NSInteger kLCATSecondaryBackdropTag = 0x4C434154;
     });
 }
 
-- (BOOL)shouldBeautifyNow {
+- (BOOL)isHostThemeEnabledNow {
     NSUserDefaults *ud = NSUserDefaults.standardUserDefaults;
     BOOL hostManaged = [ud boolForKey:@"LCUltimateBuiltInHostManaged"];
     if (hostManaged &&
@@ -231,10 +230,18 @@ static const NSInteger kLCATSecondaryBackdropTag = 0x4C434154;
         return NO;
     }
     LCATSettingsStore *s = [LCATSettingsStore shared];
-    if (hostManaged) {
-        return !self.suspended && s.beautifyOtherPages;
+    if (!hostManaged && s.layoutMode == LCATLayoutModeNativeList) {
+        return NO;
     }
-    return !self.suspended && s.beautifyOtherPages && s.layoutMode != LCATLayoutModeNativeList;
+    return !self.suspended;
+}
+
+- (BOOL)shouldThemeBarsNow {
+    return [self isHostThemeEnabledNow] && [LCATSettingsStore shared].applyGlobalBarTheming;
+}
+
+- (BOOL)shouldBeautifyNow {
+    return [self isHostThemeEnabledNow] && [LCATSettingsStore shared].beautifyOtherPages;
 }
 
 // Locates the primary SwiftUI List / Form scroll container (UICollectionView on iOS 16+, UITableView on iOS 15).
@@ -256,22 +263,33 @@ static UIScrollView * _Nullable LCATFindPrimaryListScrollView(UIView *view, NSUI
 
 - (void)applyThemeToNavigationController:(UINavigationController *)nav enable:(BOOL)enable {
     if (!nav || !nav.navigationBar) return;
-    NSNumber *token = @(self.styleRevision * 2 + (enable ? 1 : 0));
+    LCATSettingsStore *s = [LCATSettingsStore shared];
+    LCATThemePreset *p = [s activePreset];
+    BOOL active = enable && s.applyGlobalBarTheming;
+
+    // Always re-sync style & tint directly (SwiftUI tab switches can reset UINavigationBar tint asynchronously).
+    UIUserInterfaceStyle targetStyle = active ? (p.isDark ? UIUserInterfaceStyleDark : UIUserInterfaceStyleLight) : UIUserInterfaceStyleUnspecified;
+    if (nav.overrideUserInterfaceStyle != targetStyle) {
+        nav.overrideUserInterfaceStyle = targetStyle;
+    }
+    if (nav.navigationBar.overrideUserInterfaceStyle != targetStyle) {
+        nav.navigationBar.overrideUserInterfaceStyle = targetStyle;
+    }
+    UIColor *targetTint = active ? [s resolvedPrimaryColor] : nil;
+    if ((targetTint == nil && nav.navigationBar.tintColor != nil) ||
+        (targetTint != nil && ![nav.navigationBar.tintColor isEqual:targetTint])) {
+        nav.navigationBar.tintColor = targetTint;
+    }
+
+    NSNumber *token = @(self.styleRevision * 2 + (active ? 1 : 0));
     NSNumber *applied = objc_getAssociatedObject(nav, kLCATBarStyleRevisionKey);
     if ([applied isEqualToNumber:token]) return;
     objc_setAssociatedObject(nav, kLCATBarStyleRevisionKey, token, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 
-    LCATSettingsStore *s = [LCATSettingsStore shared];
-    LCATThemePreset *p = [s activePreset];
-    // Never force Light/Dark override on host navigation controllers — always follow iOS system appearance.
-    if (nav.overrideUserInterfaceStyle != UIUserInterfaceStyleUnspecified) {
-        nav.overrideUserInterfaceStyle = UIUserInterfaceStyleUnspecified;
-    }
-    if (enable && s.applyGlobalBarTheming) {
-        nav.navigationBar.tintColor = [s resolvedPrimaryColor];
-        // On iOS 26/27, preserve native Liquid Glass navigation bars & large titles completely!
+    if (active) {
+        // On iOS 26/27, preserve native Liquid Glass navigation bars & large titles while syncing Dark/Light & tint!
         if (!LCATIsNativeLiquidGlassAvailable()) {
-            BOOL navDark = (nav.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark);
+            BOOL navDark = p.isDark;
             UINavigationBarAppearance *std = [UINavigationBarAppearance new];
             [std configureWithTransparentBackground];
             std.backgroundEffect = [UIBlurEffect effectWithStyle:navDark ? UIBlurEffectStyleSystemUltraThinMaterialDark : UIBlurEffectStyleSystemUltraThinMaterialLight];
@@ -287,8 +305,7 @@ static UIScrollView * _Nullable LCATFindPrimaryListScrollView(UIView *view, NSUI
             nav.navigationBar.standardAppearance = std;
             nav.navigationBar.scrollEdgeAppearance = edge;
         }
-    } else if (!enable) {
-        nav.navigationBar.tintColor = nil;
+    } else {
         if (!LCATIsNativeLiquidGlassAvailable()) {
             UINavigationBarAppearance *def = [UINavigationBarAppearance new];
             [def configureWithDefaultBackground];
@@ -300,20 +317,32 @@ static UIScrollView * _Nullable LCATFindPrimaryListScrollView(UIView *view, NSUI
 
 - (void)applyThemeToTabBarController:(UITabBarController *)tbc enable:(BOOL)enable {
     if (!tbc || !tbc.tabBar) return;
-    NSNumber *token = @(self.styleRevision * 2 + (enable ? 1 : 0));
+    LCATSettingsStore *s = [LCATSettingsStore shared];
+    LCATThemePreset *p = [s activePreset];
+    BOOL active = enable && s.applyGlobalBarTheming;
+
+    // Always re-sync style & tint directly (SwiftUI TabView updates can revert tabBar tintColor/style).
+    UIUserInterfaceStyle targetStyle = active ? (p.isDark ? UIUserInterfaceStyleDark : UIUserInterfaceStyleLight) : UIUserInterfaceStyleUnspecified;
+    if (tbc.overrideUserInterfaceStyle != targetStyle) {
+        tbc.overrideUserInterfaceStyle = targetStyle;
+    }
+    if (tbc.tabBar.overrideUserInterfaceStyle != targetStyle) {
+        tbc.tabBar.overrideUserInterfaceStyle = targetStyle;
+    }
+    UIColor *targetTint = active ? [s resolvedPrimaryColor] : nil;
+    if ((targetTint == nil && tbc.tabBar.tintColor != nil) ||
+        (targetTint != nil && ![tbc.tabBar.tintColor isEqual:targetTint])) {
+        tbc.tabBar.tintColor = targetTint;
+    }
+
+    NSNumber *token = @(self.styleRevision * 2 + (active ? 1 : 0));
     NSNumber *applied = objc_getAssociatedObject(tbc, kLCATBarStyleRevisionKey);
     if ([applied isEqualToNumber:token]) return;
     objc_setAssociatedObject(tbc, kLCATBarStyleRevisionKey, token, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 
-    LCATSettingsStore *s = [LCATSettingsStore shared];
-    LCATThemePreset *p = [s activePreset];
-    if (tbc.overrideUserInterfaceStyle != UIUserInterfaceStyleUnspecified) {
-        tbc.overrideUserInterfaceStyle = UIUserInterfaceStyleUnspecified;
-    }
-    if (enable && s.applyGlobalBarTheming) {
-        tbc.tabBar.tintColor = [s resolvedPrimaryColor];
+    if (active) {
         if (!LCATIsNativeLiquidGlassAvailable()) {
-            BOOL tabDark = (tbc.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark);
+            BOOL tabDark = p.isDark;
             UITabBarAppearance *ap = [UITabBarAppearance new];
             [ap configureWithTransparentBackground];
             ap.backgroundEffect = [UIBlurEffect effectWithStyle:tabDark ? UIBlurEffectStyleSystemUltraThinMaterialDark : UIBlurEffectStyleSystemUltraThinMaterialLight];
@@ -321,8 +350,7 @@ static UIScrollView * _Nullable LCATFindPrimaryListScrollView(UIView *view, NSUI
             tbc.tabBar.standardAppearance = ap;
             tbc.tabBar.scrollEdgeAppearance = ap;
         }
-    } else if (!enable) {
-        tbc.tabBar.tintColor = nil;
+    } else {
         if (!LCATIsNativeLiquidGlassAvailable()) {
             UITabBarAppearance *def = [UITabBarAppearance new];
             [def configureWithDefaultBackground];
@@ -368,15 +396,22 @@ static UIScrollView * _Nullable LCATFindPrimaryListScrollView(UIView *view, NSUI
     }
 
     LCATSettingsStore *s = [LCATSettingsStore shared];
+    LCATThemePreset *p = [s activePreset];
     LCATSecondaryBackdropView *bg = objc_getAssociatedObject(vc, kLCATSecondaryBackdropKey);
 
-    // Always let SwiftUI secondary pages follow iOS system Light/Dark appearance.
-    if (vc.overrideUserInterfaceStyle != UIUserInterfaceStyleUnspecified) {
-        vc.overrideUserInterfaceStyle = UIUserInterfaceStyleUnspecified;
+    BOOL barEnable = [self shouldThemeBarsNow];
+    UIUserInterfaceStyle targetStyle = barEnable ? (p.isDark ? UIUserInterfaceStyleDark : UIUserInterfaceStyleLight) : UIUserInterfaceStyleUnspecified;
+    if (vc.overrideUserInterfaceStyle != targetStyle) {
+        vc.overrideUserInterfaceStyle = targetStyle;
     }
 
+    if (enable || barEnable) {
+        UIColor *targetTint = [s resolvedPrimaryColor];
+        if (![vc.view.tintColor isEqual:targetTint]) {
+            vc.view.tintColor = targetTint;
+        }
+    }
     if (enable) {
-        vc.view.tintColor = [s resolvedPrimaryColor];
 
         if (listScroll) {
             if (!objc_getAssociatedObject(listScroll, kLCATOriginalScrollBgColorKey)) {
@@ -431,33 +466,33 @@ static UIScrollView * _Nullable LCATFindPrimaryListScrollView(UIView *view, NSUI
             tv.backgroundColor = restoredColor;
         }
         objc_setAssociatedObject(vc, kLCATSecondaryBackdropKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        vc.view.tintColor = nil;
+        vc.view.tintColor = [self shouldThemeBarsNow] ? [s resolvedPrimaryColor] : nil;
         state.appliedRevision = self.styleRevision;
         state.appliedEnabled = NO;
         state.mountRetries = 0;
     }
 }
 
-- (void)walkAndStyleController:(UIViewController *)vc skipping:(nullable UIViewController *)skipVC enable:(BOOL)enable {
-    if (!vc || vc == skipVC) return;
+- (void)walkAndStyleController:(UIViewController *)vc skipping:(nullable UIViewController *)skipVC barEnable:(BOOL)barEnable leafEnable:(BOOL)enable {
+    if (!vc) return;
 
     if ([vc isKindOfClass:UITabBarController.class]) {
         UITabBarController *tbc = (UITabBarController *)vc;
-        [self applyThemeToTabBarController:tbc enable:enable];
+        [self applyThemeToTabBarController:tbc enable:barEnable];
         if (!enable) {
             for (UIViewController *tabVC in tbc.viewControllers) {
-                [self walkAndStyleController:tabVC skipping:skipVC enable:NO];
+                [self walkAndStyleController:tabVC skipping:skipVC barEnable:barEnable leafEnable:NO];
             }
         } else if (tbc.selectedViewController) {
-            [self walkAndStyleController:tbc.selectedViewController skipping:skipVC enable:YES];
+            [self walkAndStyleController:tbc.selectedViewController skipping:skipVC barEnable:barEnable leafEnable:YES];
         }
         return;
     }
 
     if ([vc isKindOfClass:UINavigationController.class]) {
         UINavigationController *nav = (UINavigationController *)vc;
+        [self applyThemeToNavigationController:nav enable:barEnable];
         if (!enable) {
-            [self applyThemeToNavigationController:nav enable:NO];
             for (UIViewController *stackVC in nav.viewControllers) {
                 if (stackVC != skipVC) {
                     [self applyOrRestoreOnLeafController:stackVC enable:NO force:NO];
@@ -467,48 +502,100 @@ static UIScrollView * _Nullable LCATFindPrimaryListScrollView(UIView *view, NSUI
         }
         UIViewController *top = nav.topViewController;
         if (top && top != skipVC) {
-            [self applyThemeToNavigationController:nav enable:YES];
             [self applyOrRestoreOnLeafController:top enable:YES force:NO];
         }
         return;
     }
 
+    if (vc == skipVC) return;
+
     // Container VC (e.g. root UIHostingController<LCTabView>): ONLY recurse into children, NEVER style it!
     for (UIViewController *child in vc.childViewControllers) {
-        [self walkAndStyleController:child skipping:skipVC enable:enable];
+        [self walkAndStyleController:child skipping:skipVC barEnable:barEnable leafEnable:enable];
     }
+}
+
+- (void)syncBarsInControllerTree:(UIViewController *)vc barEnable:(BOOL)barEnable {
+    if (!vc) return;
+    if ([vc isKindOfClass:UITabBarController.class]) {
+        UITabBarController *tbc = (UITabBarController *)vc;
+        [self applyThemeToTabBarController:tbc enable:barEnable];
+        if (tbc.selectedViewController) {
+            [self syncBarsInControllerTree:tbc.selectedViewController barEnable:barEnable];
+        }
+        return;
+    }
+    if ([vc isKindOfClass:UINavigationController.class]) {
+        UINavigationController *nav = (UINavigationController *)vc;
+        [self applyThemeToNavigationController:nav enable:barEnable];
+        return;
+    }
+    for (UIViewController *child in vc.childViewControllers) {
+        [self syncBarsInControllerTree:child barEnable:barEnable];
+    }
+}
+
+- (void)syncBarsIfNeededInWindow:(UIWindow *)window {
+    if (!window || !window.rootViewController) return;
+    BOOL barEnable = [self shouldThemeBarsNow];
+    LCATSettingsStore *s = [LCATSettingsStore shared];
+    LCATThemePreset *p = [s activePreset];
+    UIUserInterfaceStyle winStyle = barEnable ? (p.isDark ? UIUserInterfaceStyleDark : UIUserInterfaceStyleLight) : UIUserInterfaceStyleUnspecified;
+    if (window.overrideUserInterfaceStyle != winStyle) {
+        window.overrideUserInterfaceStyle = winStyle;
+    }
+    UIColor *winTint = (barEnable || [self shouldBeautifyNow]) ? [s resolvedPrimaryColor] : nil;
+    if ((winTint == nil && window.tintColor != nil) ||
+        (winTint != nil && ![window.tintColor isEqual:winTint])) {
+        window.tintColor = winTint;
+    }
+    [self syncBarsInControllerTree:window.rootViewController barEnable:barEnable];
 }
 
 - (void)refreshWindow:(UIWindow *)window skippingViewController:(nullable UIViewController *)skipVC {
     if (!window || !window.rootViewController) return;
+    BOOL barEnable = [self shouldThemeBarsNow];
     BOOL enable = [self shouldBeautifyNow];
+    LCATSettingsStore *s = [LCATSettingsStore shared];
+    LCATThemePreset *p = [s activePreset];
+
+    UIUserInterfaceStyle winStyle = barEnable ? (p.isDark ? UIUserInterfaceStyleDark : UIUserInterfaceStyleLight) : UIUserInterfaceStyleUnspecified;
+    if (window.overrideUserInterfaceStyle != winStyle) {
+        window.overrideUserInterfaceStyle = winStyle;
+    }
+    UIColor *winTint = (barEnable || enable) ? [s resolvedPrimaryColor] : nil;
+    if ((winTint == nil && window.tintColor != nil) ||
+        (winTint != nil && ![window.tintColor isEqual:winTint])) {
+        window.tintColor = winTint;
+    }
+
     if (enable) [self ensureSharedWallpaperLoaded];
-    [self walkAndStyleController:window.rootViewController skipping:skipVC enable:enable];
+    [self walkAndStyleController:window.rootViewController skipping:skipVC barEnable:barEnable leafEnable:enable];
 }
 
 - (void)reloadAllActiveBackdrops {
     self.styleRevision++;
+    BOOL barEnable = [self shouldThemeBarsNow];
     BOOL enable = [self shouldBeautifyNow];
     if (enable) [self ensureSharedWallpaperLoaded];
-    for (UIViewController *vc in [self.trackedControllers.allObjects copy]) {
-        if (vc.navigationController) {
-            [self applyThemeToNavigationController:vc.navigationController enable:enable];
-        }
-        if (vc.tabBarController) {
-            [self applyThemeToTabBarController:vc.tabBarController enable:enable];
-        }
-        [self applyOrRestoreOnLeafController:vc enable:enable force:YES];
-    }
-    if (!enable) {
-        for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
-            if (![scene isKindOfClass:UIWindowScene.class]) continue;
-            UIWindowScene *ws = (UIWindowScene *)scene;
-            for (UIWindow *window in ws.windows) {
-                if (window.rootViewController) {
-                    [self walkAndStyleController:window.rootViewController skipping:nil enable:NO];
-                }
+    for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+        if (![scene isKindOfClass:UIWindowScene.class]) continue;
+        UIWindowScene *ws = (UIWindowScene *)scene;
+        for (UIWindow *window in ws.windows) {
+            if (window.hidden || window.alpha < 0.01 || window.windowLevel != UIWindowLevelNormal) continue;
+            if (window.rootViewController) {
+                [self refreshWindow:window skippingViewController:nil];
             }
         }
+    }
+    for (UIViewController *vc in [self.trackedControllers.allObjects copy]) {
+        if (vc.navigationController) {
+            [self applyThemeToNavigationController:vc.navigationController enable:barEnable];
+        }
+        if (vc.tabBarController) {
+            [self applyThemeToTabBarController:vc.tabBarController enable:barEnable];
+        }
+        [self applyOrRestoreOnLeafController:vc enable:enable force:YES];
     }
 }
 

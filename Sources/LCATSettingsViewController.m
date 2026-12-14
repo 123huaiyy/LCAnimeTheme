@@ -168,6 +168,45 @@ typedef NS_ENUM(NSInteger, LCATColorTarget) {
     return [super initWithStyle:UITableViewStyleInsetGrouped];
 }
 
+static void LCATSyncVisibleControlTints(UIView *view, UIColor *primary) {
+    if (!view) return;
+    if ([view isKindOfClass:UISwitch.class]) {
+        ((UISwitch *)view).onTintColor = primary;
+        return;
+    }
+    if ([view isKindOfClass:UISlider.class]) {
+        ((UISlider *)view).minimumTrackTintColor = primary;
+        return;
+    }
+    for (UIView *sub in view.subviews) {
+        LCATSyncVisibleControlTints(sub, primary);
+    }
+}
+
+- (void)syncThemeControlsAndAppearance {
+    LCATSettingsStore *s = [LCATSettingsStore shared];
+    LCATThemePreset *p = [s activePreset];
+    UIColor *primary = [s resolvedPrimaryColor];
+    UIUserInterfaceStyle targetStyle = p.isDark ? UIUserInterfaceStyleDark : UIUserInterfaceStyleLight;
+
+    if (self.overrideUserInterfaceStyle != targetStyle) {
+        self.overrideUserInterfaceStyle = targetStyle;
+    }
+    if (self.navigationController) {
+        if (self.navigationController.overrideUserInterfaceStyle != targetStyle) {
+            self.navigationController.overrideUserInterfaceStyle = targetStyle;
+        }
+        if (self.navigationController.navigationBar.overrideUserInterfaceStyle != targetStyle) {
+            self.navigationController.navigationBar.overrideUserInterfaceStyle = targetStyle;
+        }
+        self.navigationController.navigationBar.tintColor = primary;
+    }
+    self.view.tintColor = primary;
+    for (UITableViewCell *cell in self.tableView.visibleCells) {
+        LCATSyncVisibleControlTints(cell, primary);
+    }
+}
+
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.title = @"主题美化";
@@ -178,13 +217,18 @@ typedef NS_ENUM(NSInteger, LCATColorTarget) {
                                                                                 action:@selector(switchToVanillaHostUI)];
     }
     self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemDone target:self action:@selector(dismissSelf)];
-    self.view.tintColor = [LCATSettingsStore.shared resolvedPrimaryColor];
 
     self.previewHeader = [[LCATLivePreviewHeader alloc] initWithFrame:CGRectMake(0, 0, MAX(320.0, self.view.bounds.size.width), 114.0)];
     self.previewHeader.autoresizingMask = UIViewAutoresizingFlexibleWidth;
     self.tableView.tableHeaderView = self.previewHeader;
+    [self syncThemeControlsAndAppearance];
 
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(onSettingsChanged) name:LCATSettingsDidChangeNotification object:nil];
+}
+
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    [self syncThemeControlsAndAppearance];
 }
 
 - (void)viewDidLayoutSubviews {
@@ -203,7 +247,7 @@ typedef NS_ENUM(NSInteger, LCATColorTarget) {
 }
 
 - (void)onSettingsChanged {
-    self.view.tintColor = [LCATSettingsStore.shared resolvedPrimaryColor];
+    [self syncThemeControlsAndAppearance];
     [self.previewHeader refreshPreview];
 }
 

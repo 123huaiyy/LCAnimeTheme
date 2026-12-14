@@ -219,6 +219,7 @@
         _gameConfigCache = [NSMutableDictionary dictionary];
         [self loadDefaultsInMemory];
         [self loadFromDisk];
+        [self syncHostThemeDefaults];
     }
     return self;
 }
@@ -630,7 +631,18 @@ static CGFloat LCATOptFloat(NSDictionary *d, NSString *k, CGFloat def, CGFloat l
     return d;
 }
 
+- (void)syncHostThemeDefaults {
+    NSUserDefaults *ud = NSUserDefaults.standardUserDefaults;
+    LCATThemePreset *p = [self activePreset];
+    [ud setObject:[LCATSettingsStore hexFromColor:[self resolvedPrimaryColor]] forKey:@"LCATMirrorPrimaryHex"];
+    [ud setBool:p.isDark forKey:@"LCATMirrorPresetIsDark"];
+    [ud setBool:self.applyGlobalBarTheming forKey:@"LCATMirrorApplyGlobalBars"];
+    [ud setBool:self.beautifyOtherPages forKey:@"LCATMirrorBeautifyOtherPages"];
+    [ud setBool:(self.layoutMode == LCATLayoutModeNativeList) forKey:@"LCATMirrorNativeListMode"];
+}
+
 - (void)saveAndNotify {
+    [self syncHostThemeDefaults];
     NSData *data = [NSJSONSerialization dataWithJSONObject:[self serializedDictionary]
                                                    options:NSJSONWritingPrettyPrinted
                                                      error:nil];

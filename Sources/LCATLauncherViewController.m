@@ -437,6 +437,7 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
         self.hiddenUnlocked = [LCATHostBridge isHostHiddenAppUnlocked];
     }
     [self syncWithHostNavigationGeometry];
+    [self applyGlobalNavigationAndTabBarAppearanceIfEnabled];
     [self resumeForForeground];
     if (returning) {
         [self refreshApps];
@@ -446,6 +447,7 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
 - (void)viewDidAppear:(BOOL)animated {
     [super viewDidAppear:animated];
     [self syncWithHostNavigationGeometry];
+    [self applyGlobalNavigationAndTabBarAppearanceIfEnabled];
 }
 
 - (void)viewDidDisappear:(BOOL)animated {
@@ -1024,15 +1026,40 @@ static void LCATCollectVisibleBarMaxY(UIView *view, UIView *refView, CGFloat max
 
 - (void)applyGlobalNavigationAndTabBarAppearanceIfEnabled {
     LCATSettingsStore *s = [LCATSettingsStore shared];
-    BOOL active = s.applyGlobalBarTheming && (LCATIsBuiltInHostManagedMode() || s.layoutMode != LCATLayoutModeNativeList);
+    BOOL hostManaged = LCATIsBuiltInHostManagedMode();
+    BOOL hostThemeEnabled = !hostManaged ||
+        ([NSUserDefaults.standardUserDefaults objectForKey:@"LCUltimateBuiltInAnimeThemeEnabled"] == nil ||
+         [NSUserDefaults.standardUserDefaults boolForKey:@"LCUltimateBuiltInAnimeThemeEnabled"]);
+    BOOL active = s.applyGlobalBarTheming && hostThemeEnabled && (hostManaged || s.layoutMode != LCATLayoutModeNativeList);
     UITabBarController *tbc = self.tabBarController;
     UINavigationController *nav = self.navigationController;
+    UIWindow *win = self.view.window ?: tbc.view.window ?: nav.view.window;
     LCATThemePreset *preset = [s activePreset];
+    UIUserInterfaceStyle targetStyle = active ? (preset.isDark ? UIUserInterfaceStyleDark : UIUserInterfaceStyleLight) : UIUserInterfaceStyleUnspecified;
+    UIColor *primary = active ? [s resolvedPrimaryColor] : nil;
+
+    if (win) {
+        if (win.overrideUserInterfaceStyle != targetStyle) {
+            win.overrideUserInterfaceStyle = targetStyle;
+        }
+        if ((primary == nil && win.tintColor != nil) ||
+            (primary != nil && ![win.tintColor isEqual:primary])) {
+            win.tintColor = primary;
+        }
+    }
 
     if (tbc && tbc.tabBar) {
+        if (tbc.overrideUserInterfaceStyle != targetStyle) {
+            tbc.overrideUserInterfaceStyle = targetStyle;
+        }
+        if (tbc.tabBar.overrideUserInterfaceStyle != targetStyle) {
+            tbc.tabBar.overrideUserInterfaceStyle = targetStyle;
+        }
         if (active) {
-            tbc.tabBar.tintColor = [s resolvedPrimaryColor];
-            // On iOS 26/27, keep native floating Liquid Glass tab bar intact (no legacy UIBlurEffect band)
+            if (![tbc.tabBar.tintColor isEqual:primary]) {
+                tbc.tabBar.tintColor = primary;
+            }
+            // On iOS 26/27, keep native floating Liquid Glass tab bar intact while syncing Dark/Light & tint
             if (!LCATIsNativeLiquidGlassAvailable()) {
                 UITabBarAppearance *ap = [UITabBarAppearance new];
                 [ap configureWithTransparentBackground];
@@ -1052,19 +1079,31 @@ static void LCATCollectVisibleBarMaxY(UIView *view, UIView *refView, CGFloat max
         }
     }
     if (nav && nav.navigationBar) {
+        if (nav.overrideUserInterfaceStyle != targetStyle) {
+            nav.overrideUserInterfaceStyle = targetStyle;
+        }
+        if (nav.navigationBar.overrideUserInterfaceStyle != targetStyle) {
+            nav.navigationBar.overrideUserInterfaceStyle = targetStyle;
+        }
         if (active) {
-            UINavigationBarAppearance *nap = [UINavigationBarAppearance new];
-            [nap configureWithTransparentBackground];
-            nap.titleTextAttributes = @{NSForegroundColorAttributeName: [s resolvedTextColor]};
-            nap.largeTitleTextAttributes = @{NSForegroundColorAttributeName: [s resolvedTextColor]};
-            nav.navigationBar.standardAppearance = nap;
-            nav.navigationBar.scrollEdgeAppearance = nap;
-            nav.navigationBar.tintColor = [s resolvedPrimaryColor];
+            if (!LCATIsNativeLiquidGlassAvailable()) {
+                UINavigationBarAppearance *nap = [UINavigationBarAppearance new];
+                [nap configureWithTransparentBackground];
+                nap.titleTextAttributes = @{NSForegroundColorAttributeName: [s resolvedTextColor]};
+                nap.largeTitleTextAttributes = @{NSForegroundColorAttributeName: [s resolvedTextColor]};
+                nav.navigationBar.standardAppearance = nap;
+                nav.navigationBar.scrollEdgeAppearance = nap;
+            }
+            if (![nav.navigationBar.tintColor isEqual:primary]) {
+                nav.navigationBar.tintColor = primary;
+            }
         } else {
-            UINavigationBarAppearance *def = [UINavigationBarAppearance new];
-            [def configureWithDefaultBackground];
-            nav.navigationBar.standardAppearance = def;
-            nav.navigationBar.scrollEdgeAppearance = nil;
+            if (!LCATIsNativeLiquidGlassAvailable()) {
+                UINavigationBarAppearance *def = [UINavigationBarAppearance new];
+                [def configureWithDefaultBackground];
+                nav.navigationBar.standardAppearance = def;
+                nav.navigationBar.scrollEdgeAppearance = nil;
+            }
             nav.navigationBar.tintColor = nil;
         }
     }
@@ -1073,8 +1112,21 @@ static void LCATCollectVisibleBarMaxY(UIView *view, UIView *refView, CGFloat max
 - (void)restoreHostBarsIfNeeded {
     UITabBarController *tbc = self.tabBarController;
     UINavigationController *nav = self.navigationController;
+    UIWindow *win = self.view.window ?: tbc.view.window ?: nav.view.window;
+    if (win) {
+        if (win.overrideUserInterfaceStyle != UIUserInterfaceStyleUnspecified) {
+            win.overrideUserInterfaceStyle = UIUserInterfaceStyleUnspecified;
+        }
+        win.tintColor = nil;
+    }
     if (tbc && tbc.tabBar) {
         tbc.tabBar.tintColor = nil;
+        if (tbc.overrideUserInterfaceStyle != UIUserInterfaceStyleUnspecified) {
+            tbc.overrideUserInterfaceStyle = UIUserInterfaceStyleUnspecified;
+        }
+        if (tbc.tabBar.overrideUserInterfaceStyle != UIUserInterfaceStyleUnspecified) {
+            tbc.tabBar.overrideUserInterfaceStyle = UIUserInterfaceStyleUnspecified;
+        }
         if (!LCATIsNativeLiquidGlassAvailable()) {
             UITabBarAppearance *def = [UITabBarAppearance new];
             [def configureWithDefaultBackground];
@@ -1083,13 +1135,18 @@ static void LCATCollectVisibleBarMaxY(UIView *view, UIView *refView, CGFloat max
         }
     }
     if (nav && nav.navigationBar) {
-        UINavigationBarAppearance *def = [UINavigationBarAppearance new];
-        [def configureWithDefaultBackground];
-        nav.navigationBar.standardAppearance = def;
-        nav.navigationBar.scrollEdgeAppearance = nil;
+        if (!LCATIsNativeLiquidGlassAvailable()) {
+            UINavigationBarAppearance *def = [UINavigationBarAppearance new];
+            [def configureWithDefaultBackground];
+            nav.navigationBar.standardAppearance = def;
+            nav.navigationBar.scrollEdgeAppearance = nil;
+        }
         nav.navigationBar.tintColor = nil;
         if (nav.overrideUserInterfaceStyle != UIUserInterfaceStyleUnspecified) {
             nav.overrideUserInterfaceStyle = UIUserInterfaceStyleUnspecified;
+        }
+        if (nav.navigationBar.overrideUserInterfaceStyle != UIUserInterfaceStyleUnspecified) {
+            nav.navigationBar.overrideUserInterfaceStyle = UIUserInterfaceStyleUnspecified;
         }
     }
 }
