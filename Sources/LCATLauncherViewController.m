@@ -74,7 +74,7 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
     return nil;
 }
 
-@interface LCATLauncherViewController () <UICollectionViewDataSource, UICollectionViewDelegateFlowLayout, UICollectionViewDragDelegate, UICollectionViewDropDelegate, UISearchBarDelegate, UIScrollViewDelegate, PHPickerViewControllerDelegate, UIDocumentPickerDelegate>
+@interface LCATLauncherViewController () <UICollectionViewDataSource, UICollectionViewDelegateFlowLayout, UICollectionViewDragDelegate, UICollectionViewDropDelegate, UITextFieldDelegate, UIScrollViewDelegate, PHPickerViewControllerDelegate, UIDocumentPickerDelegate>
 @property (nonatomic, strong) UIView *launcherPanel;
 @property (nonatomic, strong) LCATBackgroundEngineView *backgroundEngine;
 @property (nonatomic, strong) LCATMascotView *mascotView;
@@ -89,7 +89,8 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
 @property (nonatomic, strong) UIButton *doneEditingButton;
 
 @property (nonatomic, strong) LCATGlassView *searchGlassWrap;
-@property (nonatomic, strong) UISearchBar *searchBar;
+@property (nonatomic, strong) UIImageView *searchIconView;
+@property (nonatomic, strong) UITextField *searchField;
 
 // Category Filter Strip
 @property (nonatomic, strong) UIScrollView *categoryScrollView;
@@ -228,21 +229,31 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
     [self.doneEditingButton addTarget:self action:@selector(exitJiggleEditMode) forControlEvents:UIControlEventTouchUpInside];
     [self.headerGlassBar.contentView addSubview:self.doneEditingButton];
 
-    // Search Bar wrapped in clean single-capsule glass (strip UIKit's double inner pill!)
+    // Clean single-capsule glass search field (avoids UISearchBar inner double-pill & iOS 26 height clipping)
     self.searchGlassWrap = [[LCATGlassView alloc] initWithCornerRadius:18.0];
     [self.launcherPanel addSubview:self.searchGlassWrap];
-    self.searchBar = [UISearchBar new];
-    self.searchBar.searchBarStyle = UISearchBarStyleMinimal;
-    self.searchBar.placeholder = @"搜索已安装游戏与应用";
-    self.searchBar.delegate = self;
-    UIGraphicsImageRenderer *clearImgRenderer = [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(4.0, 4.0)];
-    UIImage *clearImg = [clearImgRenderer imageWithActions:^(__unused UIGraphicsImageRendererContext *ctx) {}];
-    self.searchBar.backgroundImage = clearImg;
-    [self.searchBar setSearchFieldBackgroundImage:clearImg forState:UIControlStateNormal];
-    self.searchBar.searchTextField.backgroundColor = UIColor.clearColor;
-    self.searchBar.searchTextField.borderStyle = UITextBorderStyleNone;
-    self.searchBar.searchTextField.clipsToBounds = NO;
-    [self.searchGlassWrap.contentView addSubview:self.searchBar];
+    UIView *iconWrap = [[UIView alloc] initWithFrame:CGRectMake(0.0, 0.0, 28.0, 36.0)];
+    iconWrap.userInteractionEnabled = NO;
+    UIImageSymbolConfiguration *iconCfg = [UIImageSymbolConfiguration configurationWithPointSize:14.0 weight:UIImageSymbolWeightMedium];
+    self.searchIconView = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"magnifyingglass" withConfiguration:iconCfg]];
+    self.searchIconView.frame = CGRectMake(6.0, 9.0, 18.0, 18.0);
+    self.searchIconView.contentMode = UIViewContentModeCenter;
+    [iconWrap addSubview:self.searchIconView];
+
+    self.searchField = [UITextField new];
+    self.searchField.borderStyle = UITextBorderStyleNone;
+    self.searchField.backgroundColor = UIColor.clearColor;
+    self.searchField.contentVerticalAlignment = UIControlContentVerticalAlignmentCenter;
+    self.searchField.clearButtonMode = UITextFieldViewModeWhileEditing;
+    self.searchField.returnKeyType = UIReturnKeySearch;
+    self.searchField.autocorrectionType = UITextAutocorrectionTypeNo;
+    self.searchField.autocapitalizationType = UITextAutocapitalizationTypeNone;
+    self.searchField.leftView = iconWrap;
+    self.searchField.leftViewMode = UITextFieldViewModeAlways;
+    self.searchField.placeholder = @"搜索已安装游戏与应用";
+    self.searchField.delegate = self;
+    [self.searchField addTarget:self action:@selector(searchFieldEditingChanged:) forControlEvents:UIControlEventEditingChanged];
+    [self.searchGlassWrap.contentView addSubview:self.searchField];
 
     // Category Filter Pill Strip
     self.categoryScrollView = [UIScrollView new];
@@ -680,9 +691,9 @@ static void LCATCollectVisibleBarMaxY(UIView *view, UIView *refView, CGFloat max
         if (!hostSearchActive && hostSC && hostSC.searchBar.text.length == 0) {
             nativeTxt = @"";
         }
-        NSString *curTxt = self.searchBar.text ?: @"";
+        NSString *curTxt = self.searchField.text ?: @"";
         if (![curTxt isEqualToString:nativeTxt]) {
-            self.searchBar.text = nativeTxt;
+            self.searchField.text = nativeTxt;
             [self filterApps];
         }
     }
@@ -747,9 +758,10 @@ static void LCATCollectVisibleBarMaxY(UIView *view, UIView *refView, CGFloat max
 
     CGFloat contentTop = CGRectGetMaxY(self.headerGlassBar.frame) + 8.0;
     if (!hasNativeTopSearch) {
-        self.searchGlassWrap.frame = CGRectMake(sidePad, contentTop, MAX(0, w - sidePad * 2.0), 36.0);
+        CGFloat sw = MAX(0, w - sidePad * 2.0);
+        self.searchGlassWrap.frame = CGRectMake(sidePad, contentTop, sw, 36.0);
         self.searchGlassWrap.cornerRadius = 18.0;
-        self.searchBar.frame = CGRectMake(4.0, 0.0, MAX(0, self.searchGlassWrap.bounds.size.width - 8.0), 36.0);
+        self.searchField.frame = CGRectMake(6.0, 0.0, MAX(0, sw - 16.0), 36.0);
         contentTop = CGRectGetMaxY(self.searchGlassWrap.frame) + 6.0;
     }
 
@@ -1001,15 +1013,19 @@ static void LCATCollectVisibleBarMaxY(UIView *view, UIView *refView, CGFloat max
     self.returnButton.tintColor = textColor;
     [self.returnButton setTitleColor:textColor forState:UIControlStateNormal];
 
-    self.searchBar.searchTextField.textColor = textColor;
-    self.searchBar.searchTextField.backgroundColor = UIColor.clearColor;
-    self.searchBar.searchTextField.font = [[LCATFontManager shared] fontOfSize:14.0 weight:UIFontWeightRegular];
+    UIFont *searchFont = [[LCATFontManager shared] fontOfSize:14.0 weight:UIFontWeightRegular];
+    self.searchField.textColor = textColor;
+    self.searchField.tintColor = primary;
+    self.searchField.backgroundColor = UIColor.clearColor;
+    self.searchField.font = searchFont;
     UIColor *phColor = [[s resolvedSecondaryTextColor] colorWithAlphaComponent:0.78];
-    self.searchBar.searchTextField.attributedPlaceholder = [[NSAttributedString alloc] initWithString:@"搜索已安装游戏与应用"
-                                                                                       attributes:@{NSForegroundColorAttributeName: phColor}];
-    if (self.searchBar.searchTextField.leftView) {
-        self.searchBar.searchTextField.leftView.tintColor = phColor;
-    }
+    self.searchField.attributedPlaceholder = [[NSAttributedString alloc] initWithString:@"搜索已安装游戏与应用"
+                                                                          attributes:@{
+        NSForegroundColorAttributeName: phColor,
+        NSFontAttributeName: searchFont
+    }];
+    self.searchIconView.tintColor = phColor;
+    self.searchField.overrideUserInterfaceStyle = preset.isDark ? UIUserInterfaceStyleDark : UIUserInterfaceStyleLight;
     self.emptyLabel.textColor = [s resolvedSecondaryTextColor];
     self.emptyLabel.font = [[LCATFontManager shared] fontOfSize:14.0 weight:UIFontWeightMedium];
     self.footerLabel.textColor = [s resolvedSecondaryTextColor];
@@ -1165,7 +1181,7 @@ static void LCATCollectVisibleBarMaxY(UIView *view, UIView *refView, CGFloat max
 }
 
 - (void)filterApps {
-    NSString *q = [self.searchBar.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] ?: @"";
+    NSString *q = [self.searchField.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] ?: @"";
     LCATSettingsStore *s = [LCATSettingsStore shared];
     NSString *catKey = s.selectedCategoryKey ?: @"__all__";
 
@@ -1230,8 +1246,8 @@ static void LCATCollectVisibleBarMaxY(UIView *view, UIView *refView, CGFloat max
     [self.view setNeedsLayout];
 }
 
-- (void)searchBar:(UISearchBar *)searchBar textDidChange:(NSString *)searchText { [self filterApps]; }
-- (void)searchBarSearchButtonClicked:(UISearchBar *)searchBar { [searchBar resignFirstResponder]; }
+- (void)searchFieldEditingChanged:(UITextField *)textField { [self filterApps]; }
+- (BOOL)textFieldShouldReturn:(UITextField *)textField { [textField resignFirstResponder]; return YES; }
 
 - (void)mirrorNativeSearchText:(id)obj {
     if (![obj isKindOfClass:UITextField.class] || [LCATSettingsStore shared].layoutMode == LCATLayoutModeNativeList) return;
@@ -1240,8 +1256,8 @@ static void LCATCollectVisibleBarMaxY(UIView *view, UIView *refView, CGFloat max
     if (![NSStringFromClass(tf.class) containsString:@"Search"]) return;
     if (!self.searchGlassWrap.hidden) return;
     NSString *txt = tf.text ?: @"";
-    if ([self.searchBar.text isEqualToString:txt]) return;
-    self.searchBar.text = txt;
+    if ([self.searchField.text isEqualToString:txt]) return;
+    self.searchField.text = txt;
     [self filterApps];
 }
 
@@ -2307,10 +2323,11 @@ referenceSizeForHeaderInSection:(NSInteger)section {
         pill.tag = (NSInteger)i;
         [pill.heightAnchor constraintEqualToConstant:26.0].active = YES;
         if (active) {
-            pill.backgroundColor = [primary colorWithAlphaComponent:preset.isDark ? 0.28 : 0.22];
-            [pill setTitleColor:primary forState:UIControlStateNormal];
+            UIColor *activeBg = [primary colorWithAlphaComponent:0.90];
+            pill.backgroundColor = activeBg;
+            [pill setTitleColor:LCATReadableTextColorOverColor(activeBg, UIColor.whiteColor) forState:UIControlStateNormal];
             pill.layer.borderWidth = 0.5;
-            pill.layer.borderColor = [primary colorWithAlphaComponent:0.35].CGColor;
+            pill.layer.borderColor = [UIColor.whiteColor colorWithAlphaComponent:0.30].CGColor;
         } else {
             pill.backgroundColor = [preset.cardTintColor colorWithAlphaComponent:preset.isDark ? 0.34 : 0.42];
             [pill setTitleColor:[textColor colorWithAlphaComponent:0.90] forState:UIControlStateNormal];
@@ -2360,8 +2377,8 @@ referenceSizeForHeaderInSection:(NSInteger)section {
     if (action == LCATGamepadActionBackB) {
         if (self.presentedViewController) {
             [self.presentedViewController dismissViewControllerAnimated:YES completion:nil];
-        } else if (self.searchBar.text.length > 0) {
-            self.searchBar.text = @"";
+        } else if (self.searchField.text.length > 0) {
+            self.searchField.text = @"";
             [self filterApps];
         }
         return;
@@ -2746,7 +2763,7 @@ referenceSizeForHeaderInSection:(NSInteger)section {
         [weakSelf openGameDetailSheetForEntry:entry];
     }]];
 
-    BOOL canEditHome = (self.searchBar.text.length == 0 &&
+    BOOL canEditHome = (self.searchField.text.length == 0 &&
                         [s.selectedCategoryKey isEqualToString:@"__all__"] &&
                         [self effectiveLayoutMode] != LCATLayoutModeHorizontalCover &&
                         [self effectiveLayoutMode] != LCATLayoutModeCollectionFolders &&
@@ -3032,7 +3049,7 @@ referenceSizeForHeaderInSection:(NSInteger)section {
 - (BOOL)canDragReorderNow {
     LCATSettingsStore *s = [LCATSettingsStore shared];
     LCATLayoutMode eff = [self effectiveLayoutMode];
-    return self.searchBar.text.length == 0 &&
+    return self.searchField.text.length == 0 &&
            [s.selectedCategoryKey isEqualToString:@"__all__"] &&
            eff != LCATLayoutModeHorizontalCover &&
            eff != LCATLayoutModeCollectionFolders &&
