@@ -6,6 +6,7 @@
 #import "LCATAudioAndMascot.h"
 #import "LCATThemePackManager.h"
 #import "LCATEmbeddedAssets.h"
+#import "LCATImageCropViewController.h"
 #import <PhotosUI/PhotosUI.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
@@ -252,8 +253,8 @@ typedef NS_ENUM(NSInteger, LCATColorTarget) {
     switch (section) {
         case 0: return 5;  // Preset selector / Primary color / Text color / Card border color / Rana decor toggle
         case 1: return 11; // Portrait bg / Landscape bg / Blur / Brightness / Opacity / Scale / OffsetX / OffsetY / Crop / Parallax / Clear bg
-        case 2: return 17; // Layout / Columns / IconSize / Spacing / CornerRadius / IconBorder / IconGlow / CardOpacity / ShowNames / FontFamily / FontSize / ShowJIT / PerGameAutoTheme / SortMode / CategoryBar / AutoAccent / OpenDetailOnTap
-        case 3: return 10; // LiquidGlass / Native iOS26 Glass / Intensity / NavStyle / ButtonStyle / PopupStyle / GlobalBars / BeautifyOtherPages / AutoLandscapeConsole / StatusPill
+        case 2: return 26; // Layout / LandscapePolicy / LandscapeLayout / Density / Columns / IconSize / Spacing / CornerStyle / CornerRadius / NaturalShadow / IconBorder / IconHighlight / SmartNormalize / MinimalDotBadge / BgReadability / IconGlow / CardOpacity / ShowNames / FontFamily / FontSize / ShowJIT / PerGameAutoTheme / SortMode / CategoryBar / AutoAccent / OpenDetailOnTap
+        case 3: return 9;  // LiquidGlass / Native iOS26 Glass / Intensity / NavStyle / ButtonStyle / PopupStyle / GlobalBars / BeautifyOtherPages / StatusPill
         case 4: return 12; // ParticlesToggle / ParticleType / Density / Speed / AnimMaster / AnimSpeed / CardScale / IconBounce / Crossfade / LaunchFlash / MenuGlass+ButtonGlow / HapticStrength
         case 5: return 11; // MascotToggle / ImportPNG / X / Y / Scale / Opacity / LayerAbove / DragEdit / Breathing / Voices+Dialogues / LocalLive2D
         case 6: return 8;  // BGMToggle / ImportAudio / Volume / SingleLoop / Shuffle / Fade / MiniBGMController / Next+Clear
@@ -317,7 +318,7 @@ typedef NS_ENUM(NSInteger, LCATColorTarget) {
 
 - (CGFloat)tableView:(UITableView *)tableView heightForRowAtIndexPath:(NSIndexPath *)indexPath {
     if (indexPath.section == 1 && indexPath.row >= 2 && indexPath.row <= 7) return 64.0;
-    if (indexPath.section == 2 && (indexPath.row == 1 || indexPath.row == 2 || indexPath.row == 3 || indexPath.row == 4 || indexPath.row == 7 || indexPath.row == 10)) return 64.0;
+    if (indexPath.section == 2 && (indexPath.row == 4 || indexPath.row == 5 || indexPath.row == 6 || indexPath.row == 8 || indexPath.row == 16 || indexPath.row == 19)) return 64.0;
     if (indexPath.section == 3 && indexPath.row == 2) return 64.0;
     if (indexPath.section == 4 && (indexPath.row == 2 || indexPath.row == 3 || indexPath.row == 5 || indexPath.row == 11)) return 64.0;
     if (indexPath.section == 5 && indexPath.row >= 2 && indexPath.row <= 5) return 64.0;
@@ -375,22 +376,31 @@ typedef NS_ENUM(NSInteger, LCATColorTarget) {
     }
     if (sec == 2) {
         BOOL hostManaged = [NSUserDefaults.standardUserDefaults boolForKey:@"LCUltimateBuiltInHostManaged"];
-        if (row == 0) return [self valueCellTitle:(hostManaged ? @"应用展示布局模式（5 种）" : @"应用展示布局模式（6 种）") detail:[LCATSettingsStore nameForLayoutMode:s.layoutMode] colorDot:nil];
-        if (row == 1) return [self sliderCellTitle:@"每行应用数量（网格/极简）" valueString:[NSString stringWithFormat:@"%ld 列", (long)s.columnsPerRow] value:(float)s.columnsPerRow min:2 max:6 tag:210];
-        if (row == 2) return [self sliderCellTitle:@"应用图标大小" valueString:[NSString stringWithFormat:@"%d pt", (int)lround(s.iconSize)] value:(float)s.iconSize min:40 max:96 tag:211];
-        if (row == 3) return [self sliderCellTitle:@"应用卡片间距" valueString:[NSString stringWithFormat:@"%d pt", (int)lround(s.itemSpacing)] value:(float)s.itemSpacing min:4 max:28 tag:212];
-        if (row == 4) return [self sliderCellTitle:@"图标圆角（0 为 iOS 自动）" valueString:s.iconCornerRadius < 0.5 ? @"自动" : [NSString stringWithFormat:@"%d pt", (int)lround(s.iconCornerRadius)] value:(float)s.iconCornerRadius min:0 max:44 tag:213];
-        if (row == 5) return [self switchCellTitle:@"图标描边边框" value:s.iconBorderEnabled tag:102 action:@selector(switchChanged:)];
-        if (row == 6) return [self switchCellTitle:@"图标柔和发光效果" value:s.iconGlowEnabled tag:103 action:@selector(switchChanged:)];
-        if (row == 7) return [self sliderCellTitle:@"游戏卡片透明度" valueString:[NSString stringWithFormat:@"%d%%", (int)lround(s.cardOpacity * 100)] value:(float)s.cardOpacity min:0.12f max:1.0f tag:214];
-        if (row == 8) return [self switchCellTitle:@"显示应用名称" value:s.showAppNames tag:104 action:@selector(switchChanged:)];
-        if (row == 9) return [self valueCellTitle:@"全局字体（支持导入 TTF/OTF）" detail:s.fontStyleKey colorDot:nil];
-        if (row == 10) return [self sliderCellTitle:@"全局文字大小" valueString:[NSString stringWithFormat:@"%.1f pt", s.fontSize] value:(float)s.fontSize min:10 max:20 tag:215];
-        if (row == 11) return [self switchCellTitle:@"显示 JIT 状态标记" value:s.showJITBadge tag:105 action:@selector(switchChanged:)];
-        if (row == 12) return [self switchCellTitle:@"选中游戏自动切换背景与主题色" value:s.autoSwitchThemePerGame tag:106 action:@selector(switchChanged:)];
-        if (row == 13) return [self valueCellTitle:@"应用排序方式" detail:[LCATSettingsStore nameForSortMode:s.sortMode] colorDot:nil];
-        if (row == 14) return [self switchCellTitle:@"显示游戏分类筛选栏" value:s.showCategoryBar tag:129 action:@selector(switchChanged:)];
-        if (row == 15) return [self switchCellTitle:@"智能图标/封面自动取色光效" value:s.autoGameAccentColor tag:130 action:@selector(switchChanged:)];
+        if (row == 0) return [self valueCellTitle:(hostManaged ? @"应用展示布局模式（8 种）" : @"应用展示布局模式（9 种）") detail:[LCATSettingsStore nameForLayoutMode:s.layoutMode] colorDot:nil];
+        if (row == 1) return [self valueCellTitle:@"横屏显示策略" detail:[LCATSettingsStore nameForLandscapePolicy:s.landscapePolicy] colorDot:nil];
+        if (row == 2) return [self valueCellTitle:@"横屏独立布局（选“独立”生效）" detail:[LCATSettingsStore nameForLayoutMode:s.landscapeLayoutMode] colorDot:nil];
+        if (row == 3) return [self valueCellTitle:@"布局密度预设" detail:[LCATSettingsStore nameForLayoutDensity:s.layoutDensity] colorDot:nil];
+        if (row == 4) return [self sliderCellTitle:@"每行应用数量（0 为自动适配）" valueString:s.columnsPerRow <= 0 ? @"自动" : [NSString stringWithFormat:@"%ld 列", (long)s.columnsPerRow] value:(float)s.columnsPerRow min:0 max:10 tag:210];
+        if (row == 5) return [self sliderCellTitle:@"应用图标大小（0 为自动适配）" valueString:s.iconSize < 0.5 ? @"自动" : [NSString stringWithFormat:@"%d pt", (int)lround(s.iconSize)] value:(float)s.iconSize min:0 max:96 tag:211];
+        if (row == 6) return [self sliderCellTitle:@"应用卡片间距（0 为自动适配）" valueString:s.itemSpacing < 0.5 ? @"自动" : [NSString stringWithFormat:@"%d pt", (int)lround(s.itemSpacing)] value:(float)s.itemSpacing min:0 max:28 tag:212];
+        if (row == 7) return [self valueCellTitle:@"图标圆角风格（iOS 连续曲线）" detail:[LCATSettingsStore nameForCornerStyle:s.iconCornerStyle] colorDot:nil];
+        if (row == 8) return [self sliderCellTitle:@"自定义圆角半径（选“自定义”生效）" valueString:s.iconCornerRadius < 0.5 ? @"自动" : [NSString stringWithFormat:@"%d pt", (int)lround(s.iconCornerRadius)] value:(float)s.iconCornerRadius min:0 max:44 tag:213];
+        if (row == 9) return [self switchCellTitle:@"iOS 自然双层投影（无彩色溢出）" value:s.iconNaturalShadowEnabled tag:135 action:@selector(switchChanged:)];
+        if (row == 10) return [self switchCellTitle:@"1px 自适应边缘描边" value:s.iconBorderEnabled tag:102 action:@selector(switchChanged:)];
+        if (row == 11) return [self switchCellTitle:@"图标顶部微高光光泽" value:s.iconHighlightEnabled tag:136 action:@selector(switchChanged:)];
+        if (row == 12) return [self switchCellTitle:@"智能裁剪第三方图标边缘留白" value:s.smartIconNormalizeEnabled tag:137 action:@selector(switchChanged:)];
+        if (row == 13) return [self switchCellTitle:@"极简圆点状态角标（替代文字块）" value:s.minimalDotBadgeEnabled tag:138 action:@selector(switchChanged:)];
+        if (row == 14) return [self switchCellTitle:@"复杂壁纸自动对比度与护眼阴影" value:s.complexBgReadabilityEnabled tag:139 action:@selector(switchChanged:)];
+        if (row == 15) return [self switchCellTitle:@"图标霓虹发光效果（经典二次元）" value:s.iconGlowEnabled tag:103 action:@selector(switchChanged:)];
+        if (row == 16) return [self sliderCellTitle:@"游戏卡片透明度" valueString:[NSString stringWithFormat:@"%d%%", (int)lround(s.cardOpacity * 100)] value:(float)s.cardOpacity min:0.12f max:1.0f tag:214];
+        if (row == 17) return [self switchCellTitle:@"显示应用名称" value:s.showAppNames tag:104 action:@selector(switchChanged:)];
+        if (row == 18) return [self valueCellTitle:@"全局字体（支持导入 TTF/OTF）" detail:s.fontStyleKey colorDot:nil];
+        if (row == 19) return [self sliderCellTitle:@"全局文字大小" valueString:[NSString stringWithFormat:@"%.1f pt", s.fontSize] value:(float)s.fontSize min:10 max:20 tag:215];
+        if (row == 20) return [self switchCellTitle:@"显示 JIT 状态标记" value:s.showJITBadge tag:105 action:@selector(switchChanged:)];
+        if (row == 21) return [self switchCellTitle:@"选中游戏自动切换背景与主题色" value:s.autoSwitchThemePerGame tag:106 action:@selector(switchChanged:)];
+        if (row == 22) return [self valueCellTitle:@"应用排序方式" detail:[LCATSettingsStore nameForSortMode:s.sortMode] colorDot:nil];
+        if (row == 23) return [self switchCellTitle:@"显示游戏分类筛选栏" value:s.showCategoryBar tag:129 action:@selector(switchChanged:)];
+        if (row == 24) return [self switchCellTitle:@"智能图标/封面自动取色光效" value:s.autoGameAccentColor tag:130 action:@selector(switchChanged:)];
         return [self switchCellTitle:@"轻点游戏先打开详情页" value:s.openDetailOnTap tag:131 action:@selector(switchChanged:)];
     }
     if (sec == 3) {
@@ -416,7 +426,6 @@ typedef NS_ENUM(NSInteger, LCATColorTarget) {
         }
         if (row == 6) return [self switchCellTitle:@"全局导航栏与底部标签栏透明美化" value:s.applyGlobalBarTheming tag:109 action:@selector(switchChanged:)];
         if (row == 7) return [self switchCellTitle:@"美化其他页面（源 / 模块 / 设置）" value:s.beautifyOtherPages tag:128 action:@selector(switchChanged:)];
-        if (row == 8) return [self switchCellTitle:@"横屏自动切换游戏主机模式" value:s.autoLandscapeConsoleMode tag:110 action:@selector(switchChanged:)];
         return [self switchCellTitle:@"显示底部状态小胶囊（存储 / 证书）" value:s.showStatusPill tag:132 action:@selector(switchChanged:)];
     }
     if (sec == 4) {
@@ -524,6 +533,11 @@ typedef NS_ENUM(NSInteger, LCATColorTarget) {
         case 132: s.showStatusPill = on; break;
         case 133: s.showMiniBGMController = on; break;
         case 134: s.gameControllerEnabled = on; break;
+        case 135: s.iconNaturalShadowEnabled = on; break;
+        case 136: s.iconHighlightEnabled = on; break;
+        case 137: s.smartIconNormalizeEnabled = on; break;
+        case 138: s.minimalDotBadgeEnabled = on; break;
+        case 139: s.complexBgReadabilityEnabled = on; break;
         default: break;
     }
     [s saveAndNotify];
@@ -541,10 +555,37 @@ typedef NS_ENUM(NSInteger, LCATColorTarget) {
         case 203: s.backgroundScale = v; fmt = [NSString stringWithFormat:@"%.2fx", v]; break;
         case 204: s.backgroundOffsetX = v; fmt = [NSString stringWithFormat:@"%+d%%", (int)lround(v * 100)]; break;
         case 205: s.backgroundOffsetY = v; fmt = [NSString stringWithFormat:@"%+d%%", (int)lround(v * 100)]; break;
-        case 210: s.columnsPerRow = lround(v); sl.value = s.columnsPerRow; fmt = [NSString stringWithFormat:@"%ld 列", (long)s.columnsPerRow]; break;
-        case 211: s.iconSize = round(v); fmt = [NSString stringWithFormat:@"%d pt", (int)s.iconSize]; break;
-        case 212: s.itemSpacing = round(v); fmt = [NSString stringWithFormat:@"%d pt", (int)s.itemSpacing]; break;
-        case 213: s.iconCornerRadius = round(v); fmt = s.iconCornerRadius < 0.5 ? @"自动" : [NSString stringWithFormat:@"%d pt", (int)s.iconCornerRadius]; break;
+        case 210: {
+            NSInteger cols = lround(v);
+            if (cols <= 1) cols = 0;
+            s.columnsPerRow = cols;
+            sl.value = (float)cols;
+            fmt = cols <= 0 ? @"自动" : [NSString stringWithFormat:@"%ld 列", (long)cols];
+            break;
+        }
+        case 211: {
+            CGFloat sz = round(v);
+            if (sz < 20.0) sz = 0.0;
+            else sz = MAX(40.0, sz);
+            s.iconSize = sz;
+            sl.value = (float)sz;
+            fmt = sz < 0.5 ? @"自动" : [NSString stringWithFormat:@"%d pt", (int)sz];
+            break;
+        }
+        case 212: {
+            CGFloat sp = round(v);
+            if (sp < 2.0) sp = 0.0;
+            else sp = MAX(4.0, sp);
+            s.itemSpacing = sp;
+            sl.value = (float)sp;
+            fmt = sp < 0.5 ? @"自动" : [NSString stringWithFormat:@"%d pt", (int)sp];
+            break;
+        }
+        case 213:
+            s.iconCornerRadius = round(v);
+            s.iconCornerStyle = (s.iconCornerRadius < 0.5) ? LCATCornerStyleSystemSquircle : LCATCornerStyleCustom;
+            fmt = s.iconCornerRadius < 0.5 ? @"自动" : [NSString stringWithFormat:@"%d pt", (int)s.iconCornerRadius];
+            break;
         case 214: s.cardOpacity = v; fmt = [NSString stringWithFormat:@"%d%%", (int)lround(v * 100)]; break;
         case 215: s.fontSize = round(v * 2.0) / 2.0; fmt = [NSString stringWithFormat:@"%.1f pt", s.fontSize]; break;
         case 220: s.glassIntensity = v; fmt = [NSString stringWithFormat:@"%d%%", (int)lround(v * 100)]; break;
@@ -571,6 +612,9 @@ typedef NS_ENUM(NSInteger, LCATColorTarget) {
 
 - (void)sliderFinished:(UISlider *)sl {
     [[LCATSettingsStore shared] saveAndNotify];
+    if (sl.tag == 213) {
+        [self.tableView reloadData];
+    }
 }
 
 #pragma mark - Row Selection
@@ -604,15 +648,66 @@ typedef NS_ENUM(NSInteger, LCATColorTarget) {
             BOOL hostManaged = [NSUserDefaults.standardUserDefaults boolForKey:@"LCUltimateBuiltInHostManaged"];
             NSInteger startIdx = hostManaged ? 1 : 0;
             NSMutableArray *names = [NSMutableArray array];
-            for (NSInteger i = startIdx; i <= 5; i++) [names addObject:[LCATSettingsStore nameForLayoutMode:(LCATLayoutMode)i]];
+            for (NSInteger i = startIdx; i <= LCATLayoutModeFeaturedGrid; i++) {
+                [names addObject:[LCATSettingsStore nameForLayoutMode:(LCATLayoutMode)i]];
+            }
             [self showOptionsTitle:@"选择应用展示布局" items:names handler:^(NSInteger idx) {
                 s.layoutMode = (LCATLayoutMode)(idx + startIdx);
                 [s saveAndNotify];
                 [self.tableView reloadData];
             }];
-        } else if (row == 9) {
+        } else if (row == 1) {
+            NSMutableArray *policies = [NSMutableArray array];
+            for (NSInteger i = 0; i <= LCATLandscapePolicyConsole; i++) {
+                [policies addObject:[LCATSettingsStore nameForLandscapePolicy:(LCATLandscapePolicy)i]];
+            }
+            [self showOptionsTitle:@"横屏显示策略" items:policies handler:^(NSInteger idx) {
+                s.landscapePolicy = (LCATLandscapePolicy)idx;
+                s.autoLandscapeConsoleMode = (idx == LCATLandscapePolicyConsole);
+                [s saveAndNotify];
+                [self.tableView reloadData];
+            }];
+        } else if (row == 2) {
+            NSMutableArray *names = [NSMutableArray array];
+            for (NSInteger i = 1; i <= LCATLayoutModeFeaturedGrid; i++) {
+                [names addObject:[LCATSettingsStore nameForLayoutMode:(LCATLayoutMode)i]];
+            }
+            [self showOptionsTitle:@"横屏独立布局" items:names handler:^(NSInteger idx) {
+                s.landscapeLayoutMode = (LCATLayoutMode)(idx + 1);
+                s.landscapePolicy = LCATLandscapePolicyIndependent;
+                s.autoLandscapeConsoleMode = NO;
+                [s saveAndNotify];
+                [self.tableView reloadData];
+            }];
+        } else if (row == 3) {
+            NSMutableArray *densities = [NSMutableArray array];
+            for (NSInteger i = 0; i <= LCATLayoutDensitySpacious; i++) {
+                [densities addObject:[LCATSettingsStore nameForLayoutDensity:(LCATLayoutDensity)i]];
+            }
+            [self showOptionsTitle:@"布局密度预设" items:densities handler:^(NSInteger idx) {
+                s.layoutDensity = (LCATLayoutDensity)idx;
+                s.columnsPerRow = 0;
+                s.iconSize = 0;
+                s.itemSpacing = 0;
+                [s saveAndNotify];
+                [self.tableView reloadData];
+            }];
+        } else if (row == 7) {
+            NSMutableArray *styles = [NSMutableArray array];
+            for (NSInteger i = 0; i <= LCATCornerStyleCustom; i++) {
+                [styles addObject:[LCATSettingsStore nameForCornerStyle:(LCATCornerStyle)i]];
+            }
+            [self showOptionsTitle:@"图标圆角风格" items:styles handler:^(NSInteger idx) {
+                s.iconCornerStyle = (LCATCornerStyle)idx;
+                if (idx == LCATCornerStyleCustom && s.iconCornerRadius < 0.5) {
+                    s.iconCornerRadius = 16.0;
+                }
+                [s saveAndNotify];
+                [self.tableView reloadData];
+            }];
+        } else if (row == 18) {
             [self showFontPicker];
-        } else if (row == 13) {
+        } else if (row == 22) {
             NSMutableArray *modes = [NSMutableArray array];
             for (NSInteger i = 0; i <= 3; i++) [modes addObject:[LCATSettingsStore nameForSortMode:(LCATSortMode)i]];
             [self showOptionsTitle:@"选择应用排序方式" items:modes handler:^(NSInteger idx) {
@@ -976,14 +1071,57 @@ typedef NS_ENUM(NSInteger, LCATColorTarget) {
     }
 }
 
+- (void)presentCropperForImage:(nullable UIImage *)img target:(LCATPickerTarget)target {
+    if (!img) return;
+    LCATCropAspectPreset preset = LCATCropAspectPresetOriginal;
+    CGFloat maxPx = 2400.0;
+    NSString *title = @"裁剪背景图片";
+    if (target == LCATPickerTargetPortraitBg) {
+        preset = LCATCropAspectPresetPortraitScreen;
+        title = @"裁剪竖屏背景";
+    } else if (target == LCATPickerTargetLandscapeBg) {
+        preset = LCATCropAspectPresetLandscapeScreen;
+        title = @"裁剪横屏背景";
+    } else if (target == LCATPickerTargetMascotImage) {
+        preset = LCATCropAspectPresetOriginal;
+        maxPx = 1600.0;
+        title = @"裁剪看板娘立绘";
+    }
+    LCATImageCropViewController *crop = [[LCATImageCropViewController alloc] initWithImage:img
+                                                                                       title:title
+                                                                                defaultRatio:preset
+                                                                             maxOutputPixels:maxPx];
+    __weak typeof(self) weakSelf = self;
+    crop.onCropComplete = ^(UIImage *croppedImage) {
+        BOOL keepPNG = (target == LCATPickerTargetMascotImage);
+        NSData *data = keepPNG ? UIImagePNGRepresentation(croppedImage) : UIImageJPEGRepresentation(croppedImage, 0.90);
+        NSString *tmp = [NSTemporaryDirectory() stringByAppendingPathComponent:[NSString stringWithFormat:@"lcat_crop_%lld.%@", (long long)NSDate.date.timeIntervalSince1970, keepPNG ? @"png" : @"jpg"]];
+        if (data && [data writeToFile:tmp atomically:YES]) {
+            [weakSelf importFileFromURL:[NSURL fileURLWithPath:tmp] target:target];
+            [NSFileManager.defaultManager removeItemAtPath:tmp error:nil];
+        }
+    };
+    void (^presentBlock)(void) = ^{
+        [weakSelf presentViewController:crop animated:YES completion:nil];
+    };
+    if (self.presentedViewController) {
+        [self dismissViewControllerAnimated:YES completion:presentBlock];
+    } else {
+        presentBlock();
+    }
+}
+
 - (void)picker:(PHPickerViewController *)picker didFinishPicking:(NSArray<PHPickerResult *> *)results {
-    [picker dismissViewControllerAnimated:YES completion:nil];
     NSItemProvider *prov = results.firstObject.itemProvider;
-    if (!prov) return;
+    if (!prov) {
+        [picker dismissViewControllerAnimated:YES completion:nil];
+        return;
+    }
     LCATPickerTarget target = self.pendingPickerTarget;
 
     if ((target == LCATPickerTargetPortraitBg || target == LCATPickerTargetLandscapeBg) &&
         [prov hasItemConformingToTypeIdentifier:UTTypeMovie.identifier]) {
+        [picker dismissViewControllerAnimated:YES completion:nil];
         [prov loadFileRepresentationForTypeIdentifier:UTTypeMovie.identifier completionHandler:^(NSURL *url, NSError *err) {
             if (!url) return;
             NSString *tmp = [NSTemporaryDirectory() stringByAppendingPathComponent:[NSString stringWithFormat:@"lcat_vid_%lld.mp4", (long long)NSDate.date.timeIntervalSince1970]];
@@ -999,6 +1137,7 @@ typedef NS_ENUM(NSInteger, LCATColorTarget) {
     }
 
     if ([prov hasItemConformingToTypeIdentifier:UTTypeGIF.identifier] && target != LCATPickerTargetMascotImage) {
+        [picker dismissViewControllerAnimated:YES completion:nil];
         [prov loadFileRepresentationForTypeIdentifier:UTTypeGIF.identifier completionHandler:^(NSURL *url, NSError *err) {
             if (!url) return;
             NSString *tmp = [NSTemporaryDirectory() stringByAppendingPathComponent:[NSString stringWithFormat:@"lcat_gif_%lld.gif", (long long)NSDate.date.timeIntervalSince1970]];
@@ -1014,26 +1153,45 @@ typedef NS_ENUM(NSInteger, LCATColorTarget) {
     }
 
     if ([prov canLoadObjectOfClass:UIImage.class]) {
+        __weak typeof(self) weakSelf = self;
         [prov loadObjectOfClass:UIImage.class completionHandler:^(id<NSItemProviderReading> obj, NSError *err) {
             UIImage *img = [obj isKindOfClass:UIImage.class] ? (UIImage *)obj : nil;
-            if (!img) return;
-            BOOL keepPNG = (target == LCATPickerTargetMascotImage);
-            NSData *data = keepPNG ? UIImagePNGRepresentation(img) : UIImageJPEGRepresentation(img, 0.90);
-            NSString *tmp = [NSTemporaryDirectory() stringByAppendingPathComponent:[NSString stringWithFormat:@"lcat_img_%lld.%@", (long long)NSDate.date.timeIntervalSince1970, keepPNG ? @"png" : @"jpg"]];
-            if (data && [data writeToFile:tmp atomically:YES]) {
-                dispatch_async(dispatch_get_main_queue(), ^{
-                    [self importFileFromURL:[NSURL fileURLWithPath:tmp] target:target];
-                    [NSFileManager.defaultManager removeItemAtPath:tmp error:nil];
-                });
-            }
+            dispatch_async(dispatch_get_main_queue(), ^{
+                void (^afterDismiss)(void) = ^{
+                    [weakSelf presentCropperForImage:img target:target];
+                };
+                if (picker.presentingViewController) {
+                    [picker dismissViewControllerAnimated:YES completion:afterDismiss];
+                } else {
+                    afterDismiss();
+                }
+            });
         }];
+    } else {
+        [picker dismissViewControllerAnimated:YES completion:nil];
     }
 }
 
 - (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
-    if (urls.firstObject) {
-        [self importFileFromURL:urls.firstObject target:self.pendingPickerTarget];
+    NSURL *url = urls.firstObject;
+    if (!url) return;
+    LCATPickerTarget target = self.pendingPickerTarget;
+    NSString *ext = url.pathExtension.lowercaseString ?: @"";
+    BOOL isCropStaticImage = (target == LCATPickerTargetPortraitBg ||
+                              target == LCATPickerTargetLandscapeBg ||
+                              target == LCATPickerTargetMascotImage) &&
+                             [@[@"png", @"jpg", @"jpeg", @"heic", @"webp", @"bmp"] containsObject:ext];
+    if (isCropStaticImage) {
+        UIImage *img = [UIImage imageWithContentsOfFile:url.path];
+        if (img) {
+            __weak typeof(self) weakSelf = self;
+            dispatch_async(dispatch_get_main_queue(), ^{
+                [weakSelf presentCropperForImage:img target:target];
+            });
+            return;
+        }
     }
+    [self importFileFromURL:url target:target];
 }
 
 #pragma mark - Theme Pack Export / Logs / Updates / Reset

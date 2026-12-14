@@ -61,6 +61,10 @@ xcrun --sdk iphoneos clang \
   Sources/LCATBackgroundEngine.m \
   Sources/LCATAudioAndMascot.m \
   Sources/LCATThemePackManager.m \
+  Sources/LCATIconNormalizer.m \
+  Sources/LCATIconView.m \
+  Sources/LCATGridMetrics.m \
+  Sources/LCATImageCropViewController.m \
   Sources/LCATAppCells.m \
   Sources/LCATSpringBoardUI.m \
   Sources/LCATGameDetailEditor.m \

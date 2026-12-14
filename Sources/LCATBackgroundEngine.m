@@ -284,6 +284,9 @@ static UIImage *LCATCreateParticleSprite(LCATParticleType type, UIColor *primary
 @property (nonatomic) NSUInteger decodeGeneration;
 @property (nonatomic) BOOL isSuspended;
 @property (nonatomic) BOOL lastWasLandscape;
+@property (nonatomic, readwrite) BOOL effectiveBackgroundIsDark;
+@property (nonatomic, readwrite) BOOL effectiveBackgroundNeedsTextShadow;
+@property (nonatomic, copy, nullable) NSString *lastAnalyzedKey;
 @end
 
 @implementation LCATBackgroundEngineView
@@ -481,7 +484,92 @@ static UIImage *LCATCreateParticleSprite(LCATParticleType type, UIColor *primary
         [self reloadMediaForCurrentOrientationAnimated:NO];
         [self rebuildParticles];
         [self updateParallaxMotion];
+        [self recomputeWallpaperReadability];
     }
+}
+
+- (void)recomputeWallpaperReadability {
+    LCATSettingsStore *store = [LCATSettingsStore shared];
+    LCATThemePreset *preset = [store activePreset];
+    UIImage *img = self.imageView.image;
+    CGFloat bgOpacity = (CGFloat)LCATClamp(store.backgroundOpacity, 0.0, 1.0);
+    CGFloat br = (CGFloat)LCATClamp(store.backgroundBrightness, -0.5, 0.5);
+    NSString *key = [NSString stringWithFormat:@"%@|%@|%.2f|%.2f|%d",
+                     self.activeMediaPath ?: @"-", preset.presetId, bgOpacity, br, img ? 1 : 0];
+    if ([self.lastAnalyzedKey isEqualToString:key]) return;
+    self.lastAnalyzedKey = key;
+
+    CGFloat rCanvas = 0.9, gCanvas = 0.9, bCanvas = 0.9, aCanvas = 1.0;
+    [preset.canvasBottomColor getRed:&rCanvas green:&gCanvas blue:&bCanvas alpha:&aCanvas];
+    double canvasLum = LCATRelativeLuminance(rCanvas, gCanvas, bCanvas);
+
+    if (!img.CGImage || bgOpacity < 0.05) {
+        BOOL newDark = preset.isDark || canvasLum < 0.42;
+        BOOL changed = (newDark != self.effectiveBackgroundIsDark) || self.effectiveBackgroundNeedsTextShadow;
+        self.effectiveBackgroundIsDark = newDark;
+        self.effectiveBackgroundNeedsTextShadow = NO;
+        if (changed && self.onVisualLuminanceDidChange) self.onVisualLuminanceDidChange();
+        return;
+    }
+
+    CGImageRef cg = img.CGImage;
+    NSString *expectedKey = key;
+    __weak typeof(self) weakSelf = self;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        const NSUInteger dim = 24;
+        uint8_t buf[dim * dim * 4];
+        memset(buf, 0, sizeof(buf));
+        CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+        CGContextRef ctx = CGBitmapContextCreate(buf, dim, dim, 8, dim * 4, cs,
+                                                 kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
+        CGColorSpaceRelease(cs);
+        double avgLum = canvasLum;
+        double varLum = 0.0;
+        if (ctx) {
+            CGContextSetInterpolationQuality(ctx, kCGInterpolationLow);
+            CGContextDrawImage(ctx, CGRectMake(0, 0, dim, dim), cg);
+            CGContextRelease(ctx);
+            double sum = 0.0, sumSq = 0.0;
+            NSUInteger cnt = 0;
+            // Weight lower 70% slightly more where labels sit
+            for (NSUInteger y = dim / 4; y < dim; y++) {
+                for (NSUInteger x = 0; x < dim; x++) {
+                    NSUInteger idx = (y * dim + x) * 4;
+                    double r = buf[idx] / 255.0;
+                    double g = buf[idx + 1] / 255.0;
+                    double b = buf[idx + 2] / 255.0;
+                    double lum = LCATRelativeLuminance(r, g, b);
+                    double blended = lum * bgOpacity + canvasLum * (1.0 - bgOpacity);
+                    if (br < -0.005) {
+                        blended *= (1.0 - MIN(0.7, fabs(br) * 1.4));
+                    } else if (br > 0.005) {
+                        double va = MIN(0.6, br * 1.2);
+                        blended = blended * (1.0 - va) + va;
+                    }
+                    sum += blended;
+                    sumSq += blended * blended;
+                    cnt++;
+                }
+            }
+            if (cnt > 0) {
+                avgLum = sum / cnt;
+                varLum = MAX(0.0, (sumSq / cnt) - avgLum * avgLum);
+            }
+        }
+        BOOL isDark = (avgLum < 0.48);
+        BOOL needsShadow = isDark || (varLum > 0.030);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            __strong typeof(weakSelf) strongSelf = weakSelf;
+            if (!strongSelf || ![strongSelf.lastAnalyzedKey isEqualToString:expectedKey]) return;
+            BOOL changed = (strongSelf.effectiveBackgroundIsDark != isDark) ||
+                           (strongSelf.effectiveBackgroundNeedsTextShadow != needsShadow);
+            strongSelf.effectiveBackgroundIsDark = isDark;
+            strongSelf.effectiveBackgroundNeedsTextShadow = needsShadow;
+            if (changed && strongSelf.onVisualLuminanceDidChange) {
+                strongSelf.onVisualLuminanceDidChange();
+            }
+        });
+    });
 }
 
 - (nullable NSString *)resolvedMediaPathForCurrentOrientation {
@@ -510,6 +598,7 @@ static UIImage *LCATCreateParticleSprite(LCATParticleType type, UIColor *primary
         } else {
             self.imageView.image = nil;
         }
+        [self recomputeWallpaperReadability];
         return;
     }
 
@@ -551,6 +640,7 @@ static UIImage *LCATCreateParticleSprite(LCATParticleType type, UIColor *primary
     UIImage *prewarmed = LCATConsumePrewarmedImageAtPath(path, animated ? 0.0 : 0.05);
     if (prewarmed) {
         self.imageView.image = prewarmed;
+        [self recomputeWallpaperReadability];
         return;
     }
     CGFloat screenMaxPx = MAX(UIScreen.mainScreen.bounds.size.width, UIScreen.mainScreen.bounds.size.height) * UIScreen.mainScreen.scale;
@@ -568,6 +658,7 @@ static UIImage *LCATCreateParticleSprite(LCATParticleType type, UIColor *primary
         } else {
             strongSelf.imageView.image = img;
         }
+        [strongSelf recomputeWallpaperReadability];
     });
 }
 
