@@ -115,7 +115,8 @@ static const NSInteger kLCATSecondaryBackdropTag = 0x4C434154;
         bottomColor = UIColor.secondarySystemGroupedBackgroundColor;
     }
 
-    self.gradLayer.colors = @[(id)topColor.CGColor, (id)bottomColor.CGColor];
+    BOOL waiting = !wallpaper && (s.portraitBackgroundPath.length || s.landscapeBackgroundPath.length);
+    self.gradLayer.colors = @[(id)topColor.CGColor, (id)(waiting ? topColor : bottomColor).CGColor];
     self.wallpaperView.image = wallpaper;
     self.wallpaperView.alpha = wallpaper ? (effectiveDark ? MIN(0.32, MAX(0.14, s.backgroundOpacity * 0.30))
                                                           : MIN(0.28, MAX(0.12, s.backgroundOpacity * 0.26))) : 0.0;
@@ -139,7 +140,7 @@ static const NSInteger kLCATSecondaryBackdropTag = 0x4C434154;
     self.tintVeil.backgroundColor = [topColor colorWithAlphaComponent:wallpaper ? (effectiveDark ? 0.56 : 0.52) : 0.04];
 
     // Only draw extra corner emblems when there is no wallpaper (avoids doubling baked icons on Rāna wallpaper)
-    if (!wallpaper && s.ranaDecorationsEnabled && !s.ultraMinimalMode) {
+    if (!waiting && !wallpaper && s.ranaDecorationsEnabled && !s.ultraMinimalMode) {
         self.cornerEmblemLeft.image = LCATRanaMatchaIcon();
         self.cornerEmblemRight.image = LCATRanaPawIcon();
         self.cornerEmblemLeft.hidden = NO;
@@ -156,6 +157,7 @@ static const NSInteger kLCATSecondaryBackdropTag = 0x4C434154;
 @property (nonatomic, strong) NSHashTable<UIViewController *> *trackedControllers;
 @property (nonatomic, strong, nullable) UIImage *sharedWallpaperImage;
 @property (nonatomic, copy, nullable) NSString *loadedWallpaperPath;
+@property (nonatomic, copy, nullable) NSString *loadingWallpaperPath;
 @property (nonatomic) NSUInteger decodeGeneration;
 @property (nonatomic) NSUInteger styleRevision;
 @property (nonatomic) BOOL suspended;
@@ -199,6 +201,10 @@ static const NSInteger kLCATSecondaryBackdropTag = 0x4C434154;
     if (self.suspended) return;
     NSString *path = [self currentStaticWallpaperFullPath];
     if (!path) {
+        if (self.loadingWallpaperPath) {
+            ++self.decodeGeneration;
+            self.loadingWallpaperPath = nil;
+        }
         if (self.loadedWallpaperPath || self.sharedWallpaperImage) {
             self.loadedWallpaperPath = nil;
             self.sharedWallpaperImage = nil;
@@ -206,13 +212,20 @@ static const NSInteger kLCATSecondaryBackdropTag = 0x4C434154;
         }
         return;
     }
+    if ([self.loadingWallpaperPath isEqualToString:path]) return;
     if ([self.loadedWallpaperPath isEqualToString:path] && self.sharedWallpaperImage) return;
-    self.loadedWallpaperPath = path;
+    self.loadingWallpaperPath = path;
+    self.loadedWallpaperPath = nil;
+    self.sharedWallpaperImage = nil;
+    self.styleRevision++;
     NSUInteger gen = ++self.decodeGeneration;
     __weak typeof(self) weakSelf = self;
     LCATLoadDownsampledImageAsync(path, 1080.0, ^(UIImage * _Nullable img) {
         __strong typeof(weakSelf) strongSelf = weakSelf;
         if (!strongSelf || strongSelf.decodeGeneration != gen || strongSelf.suspended) return;
+        strongSelf.loadingWallpaperPath = nil;
+        if (![path isEqualToString:[strongSelf currentStaticWallpaperFullPath]]) return;
+        strongSelf.loadedWallpaperPath = img ? path : nil;
         strongSelf.sharedWallpaperImage = img;
         for (UIViewController *vc in strongSelf.trackedControllers) {
             LCATSecondaryBackdropView *bg = objc_getAssociatedObject(vc, kLCATSecondaryBackdropKey);
@@ -602,6 +615,7 @@ static UIScrollView * _Nullable LCATFindPrimaryListScrollView(UIView *view, NSUI
 - (void)suspendAndPurgeTextures:(BOOL)purge {
     self.suspended = YES;
     self.decodeGeneration++;
+    self.loadingWallpaperPath = nil;
     if (purge) {
         self.sharedWallpaperImage = nil;
         self.loadedWallpaperPath = nil;

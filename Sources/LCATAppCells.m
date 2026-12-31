@@ -22,7 +22,7 @@ static UIColor *LCATResolveGameAccent(LCATAppEntry *entry,
 }
 
 static UIColor *LCATAdaptiveDesktopLabelColor(LCATSettingsStore *settings, BOOL isDarkWall) {
-    if (settings.customTextColorHex.length > 0) {
+    if (!settings.followsSystemAppearance && settings.customTextColorHex.length > 0) {
         return [settings resolvedTextColor];
     }
     if (isDarkWall) {

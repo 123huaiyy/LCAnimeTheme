@@ -200,6 +200,7 @@
 @end
 
 @interface LCATSettingsStore ()
+@property (nonatomic) BOOL systemIsDark;
 @property (nonatomic, strong) NSMutableDictionary<NSString *, LCATGameCustomConfig *> *gameConfigCache;
 @end
 
@@ -219,6 +220,10 @@
         _gameConfigCache = [NSMutableDictionary dictionary];
         [self loadDefaultsInMemory];
         [self loadFromDisk];
+        // This runs in the dylib initializer, before UIKit is ready.
+        if (self.followsSystemAppearance) {
+            _systemIsDark = [NSUserDefaults.standardUserDefaults boolForKey:@"LCATMirrorPresetIsDark"];
+        }
         [self syncHostThemeDefaults];
     }
     return self;
@@ -226,6 +231,9 @@
 
 - (void)loadDefaultsInMemory {
     self.activePresetId = @"rana_matcha";
+    self.followsSystemAppearance = NO;
+    self.lightPresetId = @"";
+    self.darkPresetId = @"";
     self.customPrimaryColorHex = nil;
     self.customTextColorHex = nil;
     self.customCardBorderColorHex = nil;
@@ -370,6 +378,9 @@ static CGFloat LCATOptFloat(NSDictionary *d, NSString *k, CGFloat def, CGFloat l
     if (![d isKindOfClass:NSDictionary.class]) return;
 
     self.activePresetId = LCATOptStr(d, @"activePresetId", self.activePresetId);
+    self.followsSystemAppearance = LCATOptBool(d, @"followsSystemAppearance", NO);
+    self.lightPresetId = LCATOptStr(d, @"lightPresetId", @"");
+    self.darkPresetId = LCATOptStr(d, @"darkPresetId", @"");
     self.customPrimaryColorHex = LCATOptStr(d, @"customPrimaryColorHex", nil);
     self.customTextColorHex = LCATOptStr(d, @"customTextColorHex", nil);
     self.customCardBorderColorHex = LCATOptStr(d, @"customCardBorderColorHex", nil);
@@ -528,6 +539,9 @@ static CGFloat LCATOptFloat(NSDictionary *d, NSString *k, CGFloat def, CGFloat l
 - (NSDictionary *)serializedDictionary {
     NSMutableDictionary *d = [NSMutableDictionary dictionary];
     d[@"activePresetId"] = self.activePresetId ?: @"rana_matcha";
+    d[@"followsSystemAppearance"] = @(self.followsSystemAppearance);
+    d[@"lightPresetId"] = self.lightPresetId ?: @"";
+    d[@"darkPresetId"] = self.darkPresetId ?: @"";
     if (self.customPrimaryColorHex.length) d[@"customPrimaryColorHex"] = self.customPrimaryColorHex;
     if (self.customTextColorHex.length) d[@"customTextColorHex"] = self.customTextColorHex;
     if (self.customCardBorderColorHex.length) d[@"customCardBorderColorHex"] = self.customCardBorderColorHex;
@@ -631,10 +645,34 @@ static CGFloat LCATOptFloat(NSDictionary *d, NSString *k, CGFloat def, CGFloat l
     return d;
 }
 
+// Read the screen, since the themed window and SwiftUI can both override
+// their own style. A system change never rewrites a user's saved colors.
+- (BOOL)updateSystemAppearanceFromScreen:(UIScreen *)screen {
+    if (!self.followsSystemAppearance || !NSThread.isMainThread || !screen) return NO;
+    UIUserInterfaceStyle style = screen.traitCollection.userInterfaceStyle;
+    if (style == UIUserInterfaceStyleUnspecified) return NO;
+    BOOL dark = style == UIUserInterfaceStyleDark;
+    if (dark == self.systemIsDark) return NO;
+    self.systemIsDark = dark;
+    return YES;
+}
+
+- (void)refreshSystemAppearanceFromScreen:(UIScreen *)screen {
+    if (![self updateSystemAppearanceFromScreen:screen]) return;
+    [self syncHostThemeDefaults];
+    [NSNotificationCenter.defaultCenter postNotificationName:LCATSettingsDidChangeNotification object:self];
+}
+
 - (void)syncHostThemeDefaults {
+    // Both init and the startup layout migration call this. Keep it UIKit-free.
     NSUserDefaults *ud = NSUserDefaults.standardUserDefaults;
     LCATThemePreset *p = [self activePreset];
-    [ud setObject:[LCATSettingsStore hexFromColor:[self resolvedPrimaryColor]] forKey:@"LCATMirrorPrimaryHex"];
+    double r, g, b, a;
+    BOOL custom = !self.followsSystemAppearance && self.customPrimaryColorHex.length &&
+        LCATParseHexRGB(self.customPrimaryColorHex, &r, &g, &b, &a);
+    NSString *hex = (custom || LCATParseHexRGB(p.primaryHex, &r, &g, &b, &a))
+        ? LCATFormatHexRGB(r, g, b) : @"#45C476";
+    [ud setObject:hex forKey:@"LCATMirrorPrimaryHex"];
     [ud setBool:p.isDark forKey:@"LCATMirrorPresetIsDark"];
     [ud setBool:self.applyGlobalBarTheming forKey:@"LCATMirrorApplyGlobalBars"];
     [ud setBool:self.beautifyOtherPages forKey:@"LCATMirrorBeautifyOtherPages"];
@@ -662,6 +700,8 @@ static CGFloat LCATOptFloat(NSDictionary *d, NSString *k, CGFloat def, CGFloat l
 
 - (void)applyPresetWithId:(NSString *)presetId {
     LCATThemePreset *p = [LCATThemePreset presetForId:presetId];
+    // Explicit theme pack imports select a manual theme.
+    self.followsSystemAppearance = NO;
     self.activePresetId = p.presetId;
     self.customPrimaryColorHex = nil;
     self.customTextColorHex = nil;
@@ -672,12 +712,20 @@ static CGFloat LCATOptFloat(NSDictionary *d, NSString *k, CGFloat def, CGFloat l
     [self saveAndNotify];
 }
 
+- (LCATThemePreset *)systemPresetForDark:(BOOL)dark {
+    NSString *key = dark ? self.darkPresetId : self.lightPresetId;
+    LCATThemePreset *p = [LCATThemePreset presetForId:key.length ? key : self.activePresetId];
+    if (p.isDark == dark) return p;
+    return [LCATThemePreset presetForId:dark ? @"star_sea" : @"rana_matcha"];
+}
+
 - (LCATThemePreset *)activePreset {
+    if (self.followsSystemAppearance) return [self systemPresetForDark:self.systemIsDark];
     return [LCATThemePreset presetForId:self.activePresetId];
 }
 
 - (UIColor *)resolvedPrimaryColor {
-    if (self.customPrimaryColorHex.length) {
+    if (!self.followsSystemAppearance && self.customPrimaryColorHex.length) {
         return [LCATSettingsStore colorFromHex:self.customPrimaryColorHex fallback:self.activePreset.primaryColor];
     }
     return self.activePreset.primaryColor;
@@ -687,7 +735,7 @@ static CGFloat LCATOptFloat(NSDictionary *d, NSString *k, CGFloat def, CGFloat l
 - (UIColor *)resolvedAccentColor { return self.activePreset.accentColor; }
 
 - (UIColor *)resolvedTextColor {
-    if (self.customTextColorHex.length) {
+    if (!self.followsSystemAppearance && self.customTextColorHex.length) {
         return [LCATSettingsStore colorFromHex:self.customTextColorHex fallback:self.activePreset.textColor];
     }
     return self.activePreset.textColor;
@@ -696,7 +744,7 @@ static CGFloat LCATOptFloat(NSDictionary *d, NSString *k, CGFloat def, CGFloat l
 - (UIColor *)resolvedSecondaryTextColor { return self.activePreset.secondaryTextColor; }
 
 - (UIColor *)resolvedCardBorderColor {
-    if (self.customCardBorderColorHex.length) {
+    if (!self.followsSystemAppearance && self.customCardBorderColorHex.length) {
         return [LCATSettingsStore colorFromHex:self.customCardBorderColorHex fallback:self.activePreset.cardBorderColor];
     }
     return self.activePreset.cardBorderColor;

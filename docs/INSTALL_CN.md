@@ -18,21 +18,11 @@
 
 ## 第二步：导入并重签 `LCAnimeTheme.dylib`
 
-1. 打开 **LiveContainer**，切换到底部 **Tweaks（插件）** 标签页。
-2. 停留在全局根目录（不要放进某个单独游戏的子文件夹）。
-3. 点击右上角 **+** / **Import Tweak**，选择下载好的 `LCAnimeTheme.dylib`。
-4. **重要（上游 TweakLoader 机制）**：LiveContainer 原版 `TweakLoader.dylib` 在全局 Tweaks 目录文件数量 `<= 1` 时会跳过加载。如果您的全局 Tweaks 目录里**只有** `LCAnimeTheme.dylib` 这一个文件（例如未安装 `LCFloatingMenu` 等其他全局插件），请在 Tweaks 目录中新建一个空文件夹或放入任意占位文件，确保目录条目数 `>= 2`。
-5. 点击 Tweaks 页面中的**签名按钮**，使用当前证书对 `LCAnimeTheme.dylib` 完成重签（未重签的 ad-hoc dylib 会被 iOS 拒绝加载）。
+官方 LC 3.8.18 可将 `LCAnimeTheme.dylib` 导入 `Tweaks/UIAddOns` 并开启 Add-ons。也可放在 `Tweaks/global` 并开启「向 LC 注入模块」。旧版使用原全局目录。只保留一份，在文件所在目录重签，彻底退出并重开 LC。
 
----
+## 第三步：检查加载方式
 
-## 第三步：开启 LiveContainer 宿主注入开关
-
-1. 切换到 LiveContainer 底部 **Settings（设置）** 标签页。
-2. 滚动到页面最底部，**连续点击版本号 5 次**，开启开发者选项。
-3. 进入 **Developer Settings（开发者设置）**。
-4. 打开 **Load Tweaks to LiveContainer Itself（向 LiveContainer 自身加载插件）**。
-5. 从后台彻底划掉并关闭 LiveContainer，然后重新打开。
+使用 UIAddOns 时只需打开 Add-ons。选择 global 时，在设置中连续点版本号 5 次，进入开发者设置开启「向 LC 注入模块」。新版本无需占位文件。
 
 ---
 

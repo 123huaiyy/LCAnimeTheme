@@ -295,7 +295,7 @@ static void LCATSyncVisibleControlTints(UIView *view, UIColor *primary) {
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
     switch (section) {
-        case 0: return 5;  // Preset selector / Primary color / Text color / Card border color / Rana decor toggle
+        case 0: return [LCATSettingsStore shared].followsSystemAppearance ? 4 : 6;
         case 1: return 11; // Portrait bg / Landscape bg / Blur / Brightness / Opacity / Scale / OffsetX / OffsetY / Crop / Parallax / Clear bg
         case 2: return 26; // Layout / LandscapePolicy / LandscapeLayout / Density / Columns / IconSize / Spacing / CornerStyle / CornerRadius / NaturalShadow / IconBorder / IconHighlight / SmartNormalize / MinimalDotBadge / BgReadability / IconGlow / CardOpacity / ShowNames / FontFamily / FontSize / ShowJIT / PerGameAutoTheme / SortMode / CategoryBar / AutoAccent / OpenDetailOnTap
         case 3: return 9;  // LiquidGlass / Native iOS26 Glass / Intensity / NavStyle / ButtonStyle / PopupStyle / GlobalBars / BeautifyOtherPages / StatusPill
@@ -393,6 +393,13 @@ static void LCATSyncVisibleControlTints(UIView *view, UIColor *primary) {
     NSInteger sec = indexPath.section, row = indexPath.row;
 
     if (sec == 0) {
+        if (row == 0) return [self switchCellTitle:@"跟随系统外观" value:s.followsSystemAppearance tag:140 action:@selector(switchChanged:)];
+        if (s.followsSystemAppearance) {
+            if (row == 1) return [self valueCellTitle:@"浅色主题" detail:[s systemPresetForDark:NO].displayName colorDot:nil];
+            if (row == 2) return [self valueCellTitle:@"深色主题" detail:[s systemPresetForDark:YES].displayName colorDot:nil];
+            return [self switchCellTitle:@"要乐奈（Kaname Rāna）元素装饰" value:s.ranaDecorationsEnabled tag:100 action:@selector(switchChanged:)];
+        }
+        row--;
         if (row == 0) return [self valueCellTitle:@"切换内置二次元主题（9 套）" detail:s.activePreset.displayName colorDot:nil];
         if (row == 1) return [self valueCellTitle:@"全局主题主色" detail:s.customPrimaryColorHex ?: @"跟随预设" colorDot:[s resolvedPrimaryColor]];
         if (row == 2) return [self valueCellTitle:@"全局文字颜色" detail:s.customTextColorHex ?: @"跟随预设" colorDot:[s resolvedTextColor]];
@@ -535,6 +542,16 @@ static void LCATSyncVisibleControlTints(UIView *view, UIColor *primary) {
     LCATSettingsStore *s = [LCATSettingsStore shared];
     BOOL on = sw.on;
     switch (sw.tag) {
+        case 140:
+            if (on) {
+                s.lightPresetId = [s systemPresetForDark:NO].presetId;
+                s.darkPresetId = [s systemPresetForDark:YES].presetId;
+            }
+            s.followsSystemAppearance = on;
+            if (on) [s updateSystemAppearanceFromScreen:self.view.window.windowScene.screen];
+            [s saveAndNotify];
+            [self.tableView reloadData];
+            return;
         case 100: s.ranaDecorationsEnabled = on; break;
         case 101: s.parallaxEnabled = on; break;
         case 102: s.iconBorderEnabled = on; break;
@@ -669,7 +686,13 @@ static void LCATSyncVisibleControlTints(UIView *view, UIColor *primary) {
     NSInteger sec = indexPath.section, row = indexPath.row;
 
     if (sec == 0) {
-        if (row == 0) [self showPresetPicker];
+        if (row == 0) return;
+        if (s.followsSystemAppearance) {
+            if (row == 1 || row == 2) [self showPresetPickerForStyle:row == 2 ? UIUserInterfaceStyleDark : UIUserInterfaceStyleLight];
+            return;
+        }
+        row--;
+        if (row == 0) [self showPresetPickerForStyle:UIUserInterfaceStyleUnspecified];
         else if (row == 1) [self pickColorForTarget:LCATColorTargetPrimary title:@"全局主题主色"];
         else if (row == 2) [self pickColorForTarget:LCATColorTargetText title:@"全局文字颜色"];
         else if (row == 3) [self pickColorForTarget:LCATColorTargetCardBorder title:@"卡片边框颜色"];
@@ -816,13 +839,25 @@ static void LCATSyncVisibleControlTints(UIView *view, UIColor *primary) {
     [self presentViewController:sheet animated:YES completion:nil];
 }
 
-- (void)showPresetPicker {
-    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"内置二次元主题（9 套）" message:@"选择后立即生效，无需重启" preferredStyle:UIAlertControllerStyleActionSheet];
+- (void)showPresetPickerForStyle:(UIUserInterfaceStyle)style {
+    BOOL manual = style == UIUserInterfaceStyleUnspecified;
+    BOOL dark = style == UIUserInterfaceStyleDark;
+    NSString *title = manual ? @"内置二次元主题（9 套）" : (dark ? @"深色主题" : @"浅色主题");
+    NSString *hint = manual ? @"选择后立即生效，无需重启" : @"系统使用对应外观时自动切换。关闭跟随可恢复手动配色。";
+    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:title message:hint preferredStyle:UIAlertControllerStyleActionSheet];
     for (LCATThemePreset *p in [LCATThemePreset allPresets]) {
+        if (!manual && p.isDark != dark) continue;
         NSString *label = [NSString stringWithFormat:@"%@ — %@", p.displayName, p.subtitle];
         [sheet addAction:[UIAlertAction actionWithTitle:label style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
             LCATHapticImpact(UIImpactFeedbackStyleMedium, 0.7);
-            [[LCATSettingsStore shared] applyPresetWithId:p.presetId];
+            LCATSettingsStore *store = [LCATSettingsStore shared];
+            if (manual) {
+                [store applyPresetWithId:p.presetId];
+            } else {
+                if (dark) store.darkPresetId = p.presetId;
+                else store.lightPresetId = p.presetId;
+                [store saveAndNotify];
+            }
             [self.tableView reloadData];
             [self.previewHeader refreshPreview];
         }]];
@@ -1041,9 +1076,9 @@ static void LCATSyncVisibleControlTints(UIView *view, UIColor *primary) {
             [self showAlertTitle:@"格式不支持" message:@"背景仅支持 PNG、JPEG、HEIC、GIF、MP4/MOV。"];
             return;
         }
-        NSString *fname = [NSString stringWithFormat:@"%@_%lld.%@",
+        NSString *fname = [NSString stringWithFormat:@"%@_%@.%@",
                            target == LCATPickerTargetPortraitBg ? @"portrait" : @"landscape",
-                           (long long)NSDate.date.timeIntervalSince1970, ext];
+                           NSUUID.UUID.UUIDString, ext];
         NSString *dst = [LCATSubdirectory(@"Backgrounds") stringByAppendingPathComponent:fname];
         [fm removeItemAtPath:dst error:nil];
         NSError *copyErr = nil;

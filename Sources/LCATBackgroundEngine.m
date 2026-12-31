@@ -135,7 +135,27 @@ UIImage * _Nullable LCATConsumePrewarmedImageAtPath(NSString *filePath, NSTimeIn
     return hit;
 }
 
+// Only share the last static wallpaper between launcher instances. Never
+// retain a GIF frame array or an AVPlayer when a launcher is reconstructed.
+static NSCache<NSString *, UIImage *> *LCATWallpaperCache(void) {
+    static NSCache<NSString *, UIImage *> *cache;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        cache = [NSCache new];
+        cache.countLimit = 1;
+        cache.totalCostLimit = 20 * 1024 * 1024;
+    });
+    return cache;
+}
+
+static NSString *LCATWallpaperVersion(NSString *path) {
+    NSDictionary *attrs = [NSFileManager.defaultManager attributesOfItemAtPath:path error:nil];
+    return [NSString stringWithFormat:@"%@|%@|%.6f", path, attrs[NSFileSize],
+            [attrs[NSFileModificationDate] timeIntervalSinceReferenceDate]];
+}
+
 void LCATPurgePrewarmedImages(void) {
+    [LCATWallpaperCache() removeAllObjects];
     dispatch_async(LCATPrewarmLockQueue(), ^{
         [LCATPrewarmCache removeAllObjects];
     });
@@ -154,6 +174,29 @@ void LCATLoadDownsampledImageAsync(NSString *filePath, CGFloat maxPixelDimension
             completion(img);
         });
     });
+}
+
+// Attach to an in-flight cold-launch decode instead of blocking the UI
+// thread and starting another decode when the 50 ms timeout expires.
+static void LCATLoadWallpaper(NSString *path, CGFloat cap, void (^completion)(UIImage *)) {
+    __block UIImage *ready = nil;
+    __block dispatch_group_t pending = nil;
+    dispatch_sync(LCATPrewarmLockQueue(), ^{
+        ready = LCATPrewarmCache[path];
+        if (ready) [LCATPrewarmCache removeObjectForKey:path];
+        pending = LCATPrewarmGroups[path];
+    });
+    if (ready) {
+        completion(ready);
+    } else if (pending) {
+        dispatch_group_notify(pending, dispatch_get_main_queue(), ^{
+            UIImage *image = LCATConsumePrewarmedImageAtPath(path, 0);
+            if (image) completion(image);
+            else LCATLoadDownsampledImageAsync(path, cap, completion);
+        });
+    } else {
+        LCATLoadDownsampledImageAsync(path, cap, completion);
+    }
 }
 
 #pragma mark - Procedural Crisp Particle Sprite Factory
@@ -278,7 +321,12 @@ static UIImage *LCATCreateParticleSprite(LCATParticleType type, UIColor *primary
 @property (nonatomic) CGPoint motionParallaxOffset;
 @property (nonatomic) CGFloat scrollParallaxY;
 
+// activeMediaPath describes the committed frame, never a pending decode.
 @property (nonatomic, copy, nullable) NSString *activeMediaPath;
+@property (nonatomic, copy, nullable) NSString *activeMediaVersion;
+@property (nonatomic, copy, nullable) NSString *pendingMediaVersion;
+@property (nonatomic, strong) UIView *wallpaperPlaceholder;
+@property (nonatomic) BOOL hasMediaLayout;
 @property (nonatomic, copy, nullable) NSString *temporaryGameBgPath;
 @property (nonatomic, strong, nullable) UIColor *temporaryAccentColor;
 @property (nonatomic) NSUInteger decodeGeneration;
@@ -331,6 +379,12 @@ static UIImage *LCATCreateParticleSprite(LCATParticleType type, UIColor *primary
         _decorOverlay = [LCATDecorOverlayView new];
         _decorOverlay.hidden = YES;
         [self addSubview:_decorOverlay];
+
+        _wallpaperPlaceholder = [UIView new];
+        _wallpaperPlaceholder.userInteractionEnabled = NO;
+        _wallpaperPlaceholder.hidden = YES;
+        _wallpaperPlaceholder.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        [self addSubview:_wallpaperPlaceholder];
     }
     return self;
 }
@@ -364,11 +418,13 @@ static UIImage *LCATCreateParticleSprite(LCATParticleType type, UIColor *primary
     self.blurEffectView.frame = b;
     self.brightnessOverlayView.frame = b;
     self.decorOverlay.frame = b;
+    self.wallpaperPlaceholder.frame = b;
 
     [self layoutMediaTransform];
 
     BOOL nowLandscape = b.size.width > b.size.height;
-    if (nowLandscape != self.lastWasLandscape) {
+    if (!self.hasMediaLayout || nowLandscape != self.lastWasLandscape) {
+        self.hasMediaLayout = YES;
         self.lastWasLandscape = nowLandscape;
         if (!self.isSuspended) {
             [self reloadMediaForCurrentOrientationAnimated:NO];
@@ -423,6 +479,7 @@ static UIImage *LCATCreateParticleSprite(LCATParticleType type, UIColor *primary
     UIColor *top = preset.canvasTopColor;
     UIColor *bot = preset.canvasBottomColor;
     UIColor *accent = self.temporaryAccentColor ?: [store resolvedPrimaryColor];
+    self.wallpaperPlaceholder.backgroundColor = bot;
     self.presetGradientLayer.colors = @[(id)top.CGColor, (id)bot.CGColor];
 
     // Ambient halos only when decorative mode is active; keep canvas clean and minimalist otherwise
@@ -578,87 +635,141 @@ static UIImage *LCATCreateParticleSprite(LCATParticleType type, UIColor *primary
     }
     LCATSettingsStore *store = [LCATSettingsStore shared];
     BOOL landscape = self.bounds.size.width > self.bounds.size.height;
-    NSString *rel = landscape ? (store.landscapeBackgroundPath ?: store.portraitBackgroundPath)
-                              : (store.portraitBackgroundPath ?: store.landscapeBackgroundPath);
-    if (rel.length == 0 || !LCATIsSafeRelativePath(rel)) return nil;
-    NSString *full = [LCATSubdirectory(@"Backgrounds") stringByAppendingPathComponent:rel];
-    return [NSFileManager.defaultManager fileExistsAtPath:full] ? full : nil;
+    NSString *first = landscape ? store.landscapeBackgroundPath : store.portraitBackgroundPath;
+    NSString *second = landscape ? store.portraitBackgroundPath : store.landscapeBackgroundPath;
+    for (NSString *rel in @[first ?: @"", second ?: @""]) {
+        if (!rel.length || !LCATIsSafeRelativePath(rel)) continue;
+        NSString *full = [LCATSubdirectory(@"Backgrounds") stringByAppendingPathComponent:rel];
+        if ([NSFileManager.defaultManager fileExistsAtPath:full]) return full;
+    }
+    return nil;
 }
 
 - (void)reloadMediaForCurrentOrientationAnimated:(BOOL)animated {
     LCATSettingsStore *store = [LCATSettingsStore shared];
-    NSString *path = [self resolvedMediaPathForCurrentOrientation];
-    if (path == nil) {
-        [self teardownVideoPlayer];
-        self.activeMediaPath = nil;
-        if (animated && [store effectiveAnimationsEnabled] && store.animBgCrossfadeEnabled) {
-            [UIView transitionWithView:self.imageView duration:[store effectiveDuration:0.32] options:UIViewAnimationOptionTransitionCrossDissolve animations:^{
-                self.imageView.image = nil;
-            } completion:nil];
-        } else {
-            self.imageView.image = nil;
+    if (CGRectIsEmpty(self.bounds)) {
+        // The first layout may be landscape. Do not render the portrait pack
+        // during the interval between loadView and the actual window layout.
+        self.hasMediaLayout = NO;
+        if (self.pendingMediaVersion) {
+            ++self.decodeGeneration;
+            self.pendingMediaVersion = nil;
         }
+        self.wallpaperPlaceholder.hidden = self.imageView.image || self.videoLayer.readyForDisplay ||
+            !(store.portraitBackgroundPath.length || store.landscapeBackgroundPath.length || self.temporaryGameBgPath.length);
+        return;
+    }
+    NSString *path = [self resolvedMediaPathForCurrentOrientation];
+    if (!path) {
+        ++self.decodeGeneration;
+        self.pendingMediaVersion = nil;
+        self.activeMediaVersion = nil;
+        self.activeMediaPath = nil;
+        [self teardownVideoPlayer];
+        self.wallpaperPlaceholder.hidden = YES;
+        self.imageView.image = nil;
+        [LCATWallpaperCache() removeAllObjects];
         [self recomputeWallpaperReadability];
         return;
     }
 
-    if ([self.activeMediaPath isEqualToString:path] && (self.imageView.image != nil || self.videoPlayer != nil)) {
+    NSString *ext = path.pathExtension.lowercaseString;
+    BOOL video = [@[@"mp4", @"mov", @"m4v"] containsObject:ext];
+    BOOL playVideo = video && !store.ultraMinimalMode && !store.lowPowerMode;
+    NSString *key = LCATWallpaperVersion(path);
+    if (playVideo) key = [key stringByAppendingString:@"|play"];
+    if ([self.pendingMediaVersion isEqualToString:key]) return;
+    NSUInteger generation = ++self.decodeGeneration;
+    self.pendingMediaVersion = nil;
+    if ([self.activeMediaVersion isEqualToString:key] &&
+        (playVideo ? self.videoPlayer != nil : self.imageView.image != nil)) {
+        self.wallpaperPlaceholder.hidden = !playVideo || self.videoLayer.readyForDisplay;
         return;
     }
-    self.activeMediaPath = path;
-    NSString *ext = path.pathExtension.lowercaseString;
-    BOOL isVideo = [ext isEqualToString:@"mp4"] || [ext isEqualToString:@"mov"] || [ext isEqualToString:@"m4v"];
 
-    if (isVideo) {
-        if (store.ultraMinimalMode || store.lowPowerMode) {
-            // In low power / minimal mode, extract single crisp poster frame instead of running video decoder
-            [self teardownVideoPlayer];
-            NSUInteger gen = ++self.decodeGeneration;
-            dispatch_async(LCATMediaDecodeQueue(), ^{
-                AVAsset *asset = [AVAsset assetWithURL:[NSURL fileURLWithPath:path]];
-                AVAssetImageGenerator *genImg = [AVAssetImageGenerator assetImageGeneratorWithAsset:asset];
-                genImg.appliesPreferredTrackTransform = YES;
-                genImg.maximumSize = CGSizeMake(1400, 1400);
-                CGImageRef cg = [genImg copyCGImageAtTime:kCMTimeZero actualTime:NULL error:nil];
-                UIImage *frame = cg ? [UIImage imageWithCGImage:cg] : nil;
-                if (cg) CGImageRelease(cg);
-                dispatch_async(dispatch_get_main_queue(), ^{
-                    if (self.decodeGeneration == gen && !self.isSuspended) {
-                        self.imageView.image = frame;
-                    }
-                });
-            });
-            return;
-        }
+    // A retained frame is safe for the same asset, or an explicit game
+    // crossfade. A previous theme's image must not stand in for a new file.
+    BOOL keepFrame = self.imageView.image && ([self.activeMediaPath isEqualToString:path] || animated);
+    self.wallpaperPlaceholder.hidden = keepFrame;
+    [self teardownVideoPlayer];
+    if (playVideo) {
+        self.activeMediaPath = path;
+        self.activeMediaVersion = key;
         self.imageView.image = nil;
+        self.wallpaperPlaceholder.hidden = NO;
         [self startVideoWallpaperAtPath:path];
         return;
     }
 
-    [self teardownVideoPlayer];
-    NSUInteger gen = ++self.decodeGeneration;
-    UIImage *prewarmed = LCATConsumePrewarmedImageAtPath(path, animated ? 0.0 : 0.05);
-    if (prewarmed) {
-        self.imageView.image = prewarmed;
-        [self recomputeWallpaperReadability];
+    self.pendingMediaVersion = key;
+    BOOL cacheable = !video && ![ext isEqualToString:@"gif"] && !self.temporaryGameBgPath.length;
+    __weak typeof(self) weakSelf = self;
+    void (^commit)(UIImage *) = ^(UIImage *img) {
+        __strong typeof(weakSelf) owner = weakSelf;
+        if (!owner || owner.isSuspended || owner.decodeGeneration != generation ||
+            ![owner.pendingMediaVersion isEqualToString:key]) return;
+        owner.pendingMediaVersion = nil;
+        if (![path isEqualToString:[owner resolvedMediaPathForCurrentOrientation]]) {
+            [owner reloadMediaForCurrentOrientationAnimated:NO];
+            return;
+        }
+        owner.lastAnalyzedKey = nil;
+        if (!img) {
+            owner.activeMediaPath = nil;
+            owner.activeMediaVersion = nil;
+            owner.imageView.image = nil;
+            owner.wallpaperPlaceholder.hidden = YES;
+            [owner recomputeWallpaperReadability];
+            return;
+        }
+        if (cacheable && img.CGImage && !img.images.count) {
+            NSUInteger bytes = CGImageGetBytesPerRow(img.CGImage) * CGImageGetHeight(img.CGImage);
+            [LCATWallpaperCache() setObject:img forKey:key cost:bytes];
+        }
+        owner.activeMediaPath = path;
+        owner.activeMediaVersion = key;
+        if (keepFrame && animated && [store effectiveAnimationsEnabled] && store.animBgCrossfadeEnabled) {
+            [UIView transitionWithView:owner.imageView duration:[store effectiveDuration:0.35]
+                               options:UIViewAnimationOptionTransitionCrossDissolve
+                            animations:^{ owner.imageView.image = img; } completion:nil];
+        } else {
+            [UIView performWithoutAnimation:^{
+                owner.imageView.image = img;
+                owner.wallpaperPlaceholder.hidden = YES;
+            }];
+        }
+        [owner recomputeWallpaperReadability];
+    };
+    if (video) {
+        dispatch_async(LCATMediaDecodeQueue(), ^{
+            AVAsset *asset = [AVAsset assetWithURL:[NSURL fileURLWithPath:path]];
+            AVAssetImageGenerator *generator = [AVAssetImageGenerator assetImageGeneratorWithAsset:asset];
+            generator.appliesPreferredTrackTransform = YES;
+            generator.maximumSize = CGSizeMake(1400, 1400);
+            CGImageRef cg = [generator copyCGImageAtTime:kCMTimeZero actualTime:NULL error:nil];
+            UIImage *frame = cg ? [UIImage imageWithCGImage:cg] : nil;
+            if (cg) CGImageRelease(cg);
+            dispatch_async(dispatch_get_main_queue(), ^{ commit(frame); });
+        });
         return;
     }
-    CGFloat screenMaxPx = MAX(UIScreen.mainScreen.bounds.size.width, UIScreen.mainScreen.bounds.size.height) * UIScreen.mainScreen.scale;
-    CGFloat capPx = MIN(2200.0, MAX(1200.0, screenMaxPx));
-    __weak typeof(self) weakSelf = self;
-    LCATLoadDownsampledImageAsync(path, capPx, ^(UIImage * _Nullable img) {
-        __strong typeof(weakSelf) strongSelf = weakSelf;
-        if (!strongSelf || strongSelf.decodeGeneration != gen || strongSelf.isSuspended) return;
-        if (animated && [store effectiveAnimationsEnabled] && store.animBgCrossfadeEnabled) {
-            [UIView transitionWithView:strongSelf.imageView
-                              duration:[store effectiveDuration:0.35]
-                               options:UIViewAnimationOptionTransitionCrossDissolve
-                            animations:^{ strongSelf.imageView.image = img; }
-                            completion:nil];
-        } else {
-            strongSelf.imageView.image = img;
+    UIImage *cached = cacheable ? [LCATWallpaperCache() objectForKey:key] : nil;
+    if (cached) { commit(cached); return; }
+    CGFloat maxPixels = MAX(self.bounds.size.width, self.bounds.size.height) * self.traitCollection.displayScale;
+    LCATLoadWallpaper(path, MIN(2200.0, MAX(1200.0, maxPixels)), commit);
+}
+
+static char LCATVideoReadyContext;
+- (void)observeValueForKeyPath:(NSString *)keyPath ofObject:(id)object
+                        change:(NSDictionary *)change context:(void *)context {
+    if (context != &LCATVideoReadyContext) {
+        [super observeValueForKeyPath:keyPath ofObject:object change:change context:context];
+        return;
+    }
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (object == self.videoLayer && self.videoLayer.readyForDisplay && !self.isSuspended) {
+            self.wallpaperPlaceholder.hidden = YES;
         }
-        [strongSelf recomputeWallpaperReadability];
     });
 }
 
@@ -681,10 +792,14 @@ static UIImage *LCATCreateParticleSprite(LCATParticleType type, UIColor *primary
     self.videoPlayer = player;
     self.videoLooper = looper;
     self.videoLayer = layer;
+    [layer addObserver:self forKeyPath:@"readyForDisplay"
+               options:NSKeyValueObservingOptionInitial | NSKeyValueObservingOptionNew
+               context:&LCATVideoReadyContext];
     [player play];
 }
 
 - (void)teardownVideoPlayer {
+    [self.videoLayer removeObserver:self forKeyPath:@"readyForDisplay" context:&LCATVideoReadyContext];
     if (self.videoPlayer) {
         [self.videoPlayer pause];
         [self.videoPlayer removeAllItems];
@@ -818,12 +933,18 @@ static UIImage *LCATCreateParticleSprite(LCATParticleType type, UIColor *primary
 - (void)suspendForBackgroundOrGameLaunch:(BOOL)purgeDecodedTextures {
     self.isSuspended = YES;
     self.decodeGeneration++;
+    self.pendingMediaVersion = nil;
+    if (self.videoLayer || (purgeDecodedTextures && self.activeMediaPath.length)) {
+        self.wallpaperPlaceholder.hidden = NO;
+    }
     self.particleEmitter.birthRate = 0.0;
     self.particleEmitter.emitterCells = nil;
     self.particleEmitter.hidden = YES;
     [self stopParallaxMotion];
     [self teardownVideoPlayer];
     if (purgeDecodedTextures) {
+        [LCATWallpaperCache() removeAllObjects];
+        self.activeMediaVersion = nil;
         self.imageView.image = nil;
         self.activeMediaPath = nil;
     }

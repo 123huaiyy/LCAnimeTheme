@@ -157,6 +157,12 @@ typedef NS_ENUM(NSInteger, LCATDecorMotif) {
 
 // Active Theme
 @property (nonatomic, copy) NSString *activePresetId;
+@property (nonatomic) BOOL followsSystemAppearance;
+@property (nonatomic, copy) NSString *lightPresetId;
+@property (nonatomic, copy) NSString *darkPresetId;
+- (LCATThemePreset *)systemPresetForDark:(BOOL)dark;
+- (BOOL)updateSystemAppearanceFromScreen:(nullable UIScreen *)screen;
+- (void)refreshSystemAppearanceFromScreen:(UIScreen *)screen;
 @property (nonatomic, copy, nullable) NSString *customPrimaryColorHex;
 @property (nonatomic, copy, nullable) NSString *customTextColorHex;
 @property (nonatomic, copy, nullable) NSString *customCardBorderColorHex;

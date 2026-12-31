@@ -285,7 +285,7 @@ static NSString *LCATStringForParticle(LCATParticleType t) {
     manifest[@"author"] = author.length ? author : @"LCAnimeTheme User";
     manifest[@"version"] = LCAT_VERSION;
     manifest[@"description"] = @"由 LCAnimeTheme 导出的主题包";
-    manifest[@"themePresetId"] = store.activePresetId ?: @"rana_matcha";
+    manifest[@"themePresetId"] = store.activePreset.presetId ?: @"rana_matcha";
     manifest[@"layoutMode"] = @(store.layoutMode == LCATLayoutModeNativeList ? LCATLayoutModeAnimeCard : store.layoutMode);
 
     manifest[@"colors"] = @{

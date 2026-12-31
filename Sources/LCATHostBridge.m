@@ -108,7 +108,11 @@ static NSString *LCATSafeString(id val) {
     if (LCATSendBool(defaultsClass, @"isLiveProcess", YES)) return NO;
     // Never run in any Guest application
     if (LCATSendId(defaultsClass, @"lcGuestAppId") != nil) return NO;
-    if (LCATSendId(defaultsClass, @"guestAppInfo") != nil) return NO;
+    // LC 3.8.18 uses this exact one-key dictionary to load UI add-ons in the host.
+    id info = LCATSendId(defaultsClass, @"guestAppInfo");
+    if (info && (![info isKindOfClass:NSDictionary.class] ||
+                 ![info isEqualToDictionary:@{@"LCTweakFolder": @"UIAddOns"}])) return NO;
+    if (LCATSendBool(defaultsClass, @"isStikDebug", NO)) return NO;
     // Never run inside built-in SideStore runtime
     if (LCATSendBool(defaultsClass, @"isSideStore", NO)) return NO;
 

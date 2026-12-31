@@ -1,5 +1,8 @@
 # LCAnimeTheme — LiveContainer 二次元液态玻璃美化模块
 
+官方 LC 3.8.18 可将 `LCAnimeTheme.dylib` 导入 `Tweaks/UIAddOns` 并开启 Add-ons。也可放在 `Tweaks/global` 并开启「向 LC 注入模块」。旧版使用原全局目录。只保留一份，在文件所在目录重签，彻底退出并重开 LC。
+
+
 ![LCAnimeTheme Kaname Rāna Edition Preview](assets/KanameRana_Default/preview.png)
 
 **LCAnimeTheme** 是一个专为 **LiveContainer** 打造的独立 `.dylib` 二次元全局美化启动器模块（不修改原版 IPA，不替换核心签名/JIT/容器逻辑）。融合现代日系二次元手游 UI 层次美学与 **iOS Liquid Glass（液态玻璃）**，默认内置 **要乐奈（Kaname Rāna）· 抹茶野猫** 限定主题与装饰小图标，并随附完整可导入的 `KanameRana_Default.lctheme` 主题包。

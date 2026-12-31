@@ -124,6 +124,7 @@ static UIViewController *LCATActiveLeafController(UIViewController *vc) {
 static void LCATDiscoveryTick(BOOL forceSync) {
     if (UIApplication.sharedApplication.applicationState == UIApplicationStateBackground) return;
 
+    BOOL checkedAppearance = NO;
     NSHashTable<LCATLauncherViewController *> *visibleLaunchers = [NSHashTable weakObjectsHashTable];
     BOOL multitaskGuestOnScreen = NO;
     BOOL builtInManaged = LCATIsBuiltInHostManaged();
@@ -134,6 +135,11 @@ static void LCATDiscoveryTick(BOOL forceSync) {
         if (![scene isKindOfClass:UIWindowScene.class]) continue;
         if (scene.activationState == UISceneActivationStateUnattached || scene.activationState == UISceneActivationStateBackground) continue;
         UIWindowScene *ws = (UIWindowScene *)scene;
+        if (!checkedAppearance && scene.activationState == UISceneActivationStateForegroundActive) {
+            checkedAppearance = YES;
+            LCATSettingsStore *settings = [LCATSettingsStore shared];
+            if (settings.followsSystemAppearance) [settings refreshSystemAppearanceFromScreen:ws.screen];
+        }
         for (UIWindow *window in ws.windows) {
             if (window.hidden || window.alpha < 0.01 || window.windowLevel != UIWindowLevelNormal) continue;
             if (checkMultitask && [LCATHostBridge isMultitaskGuestVisibleInWindow:window]) {
